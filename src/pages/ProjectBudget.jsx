@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   AlertCircle,
-  BarChart3,
   CheckCircle2,
   Coins,
   CreditCard,
@@ -17,8 +16,13 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
+import ContactBudgetBarChart from '../components/charts/ContactBudgetBarChart';
+import RunningBalanceLineChart from '../components/charts/RunningBalanceLineChart';
+import InvoicesOverdueTable from '../components/dashboard/InvoicesOverdueTable';
+import ProjectsSummaryTable from '../components/dashboard/ProjectsSummaryTable';
 import KpiCard from '../components/ui/KpiCard';
 import { useLanguage } from '../context/LanguageContext';
+import { useProjectBudgetContactChart } from '../hooks/useProjectBudgetContactChart';
 import { useProjectBudgetKpis } from '../hooks/useProjectBudgetKpis';
 
 function formatCompact(val) {
@@ -46,12 +50,35 @@ function formatPercent(val) {
 
 export default function ProjectBudget() {
   const { t } = useLanguage();
-  // UI-only filter states (to be wired to Supabase later)
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [contactName, setContactName] = useState('All');
+  const [expandContactChart, setExpandContactChart] = useState(false);
+  const [expandRunningChart, setExpandRunningChart] = useState(false);
+  const [expandProjectsTable, setExpandProjectsTable] = useState(false);
+  const [expandOverdueTable, setExpandOverdueTable] = useState(false);
 
   const { kpis, loading, error, refetch } = useProjectBudgetKpis();
+  const {
+    contactList,
+    byContact,
+    byProject,
+    byContactProject,
+    runningBalanceSeries,
+    lastMovementDate,
+    projectsSummaryRows,
+    invoicesOverdueRows,
+    invoiceStatuses,
+    loading: chartLoading,
+    error: chartError,
+    refetch: refetchChart,
+  } = useProjectBudgetContactChart({ dateFrom, dateTo, contactName });
+
+  const isAnyLoading = loading || chartLoading;
+  const handleRefreshAll = () => {
+    refetch();
+    refetchChart();
+  };
 
   const hasFilters = dateFrom !== '' || dateTo !== '' || contactName !== 'All';
   const clearFilters = () => {
@@ -222,11 +249,11 @@ export default function ProjectBudget() {
 
         <button
           type="button"
-          onClick={refetch}
-          disabled={loading}
+          onClick={handleRefreshAll}
+          disabled={isAnyLoading}
           className="inline-flex h-9 items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:self-auto dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3.5 w-3.5 ${isAnyLoading ? 'animate-spin' : ''}`} />
           {t('dashboard.refresh')}
         </button>
       </div>
@@ -289,13 +316,18 @@ export default function ProjectBudget() {
           id="budget-contact-name"
           value={contactName}
           onChange={(e) => setContactName(e.target.value)}
-          className="h-9 min-w-[200px] rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+          className="h-9 min-w-[200px] max-w-[280px] rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
         >
           <option value="All">{t('budget.allContacts')}</option>
+          {contactList.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
         </select>
 
-        <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-          {t('budget.uiOnlyBadge')}
+        <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300">
+          {t('budget.chartFiltersBadge')}
         </span>
 
         {hasFilters && (
@@ -345,184 +377,51 @@ export default function ProjectBudget() {
         </div>
       </section>
 
-      {/* Middle Section (2 Columns): UI-Only Chart Placeholders */}
+      {/* Middle Section (2 Columns): Live Budget Analytics Charts */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Left: Horizontal Clustered Bar Chart Placeholder */}
-        <article className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                {t('budget.chartContactTitle')}
-              </h3>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {t('budget.chartContactSub')}
-              </p>
-            </div>
-            <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-              {t('budget.uiOnlyBadge')}
-            </span>
-          </div>
+        {/* Left: Live Horizontal Clustered Bar Chart (contact_name -> project_name) */}
+        <ContactBudgetBarChart
+          byContact={byContact}
+          byProject={byProject}
+          byContactProject={byContactProject}
+          selectedContactFilter={contactName}
+          loading={chartLoading}
+          error={chartError}
+          expandedWidth={expandContactChart}
+          onToggleExpandWidth={() => setExpandContactChart((prev) => !prev)}
+        />
 
-          <div className="mt-4 flex flex-wrap gap-4 text-xs text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-indigo-500" />
-              {t('budget.chartLegendSo')}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-teal-500" />
-              {t('budget.chartLegendInv')}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-              {t('budget.chartLegendPay')}
-            </span>
-          </div>
-
-          <div className="mt-4 flex h-56 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50/50 p-6 text-center dark:border-slate-800 dark:bg-slate-950/40">
-            <BarChart3 className="h-8 w-8 text-slate-400 dark:text-slate-500" />
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              {t('budget.chartPlaceholderNote')}
-            </p>
-          </div>
-        </article>
-
-        {/* Right: Line Chart Placeholder */}
-        <article className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                {t('budget.chartRunningTitle')}
-              </h3>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {t('budget.chartRunningSub')}
-              </p>
-            </div>
-            <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-              {t('budget.uiOnlyBadge')}
-            </span>
-          </div>
-
-          <div className="mt-4 flex flex-wrap gap-4 text-xs text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-indigo-500" />
-              {t('budget.chartLegendRunSo')}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
-              {t('budget.chartLegendRunInv')}
-            </span>
-          </div>
-
-          <div className="mt-4 flex h-56 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50/50 p-6 text-center dark:border-slate-800 dark:bg-slate-950/40">
-            <TrendingUp className="h-8 w-8 text-slate-400 dark:text-slate-500" />
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              {t('budget.chartPlaceholderNote')}
-            </p>
-          </div>
-        </article>
+        {/* Right: Live Running Balance Stepped Line Chart (SO vs. Invoices over Query1 (2)[Date]) */}
+        <RunningBalanceLineChart
+          data={runningBalanceSeries}
+          lastMovementDate={lastMovementDate}
+          loading={chartLoading}
+          error={chartError}
+          expandedWidth={expandRunningChart}
+          onToggleExpandWidth={() => setExpandRunningChart((prev) => !prev)}
+        />
       </section>
 
-      {/* Bottom Section (2 Columns): UI-Only Table Placeholders */}
+      {/* Bottom Section (2 Columns): Live Projects Summary & Invoices Overdue Tables */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Left: Projects Summary Table UI */}
-        <article className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                {t('budget.projectsTableTitle')}
-              </h3>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {t('budget.projectsTableSub')}
-              </p>
-            </div>
-            <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-              {t('budget.uiOnlyBadge')}
-            </span>
-          </div>
+        {/* Left: Live Projects Summary Table (7 Columns) */}
+        <ProjectsSummaryTable
+          rows={projectsSummaryRows}
+          loading={chartLoading}
+          error={chartError}
+          expandedWidth={expandProjectsTable}
+          onToggleExpandWidth={() => setExpandProjectsTable((prev) => !prev)}
+        />
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-start text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
-                  <th className="px-4 py-3 text-start">project_name</th>
-                  <th className="px-4 py-3 text-end">Total SO +T</th>
-                  <th className="px-4 py-3 text-end">Total SO</th>
-                  <th className="px-4 py-3 text-end">total invoices</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td
-                    colSpan={4}
-                    className="px-4 py-10 text-center text-xs text-slate-400 dark:text-slate-500"
-                  >
-                    {t('budget.tableEmptyNote')}
-                  </td>
-                </tr>
-              </tbody>
-              <tfoot>
-                <tr className="border-t border-slate-200 bg-slate-50/80 font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-200">
-                  <td className="px-4 py-3 text-start">{t('budget.totalRow')}</td>
-                  <td className="tabular-nums px-4 py-3 text-end">—</td>
-                  <td className="tabular-nums px-4 py-3 text-end">—</td>
-                  <td className="tabular-nums px-4 py-3 text-end">—</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </article>
-
-        {/* Right: Invoices Overdue Table UI */}
-        <article className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                {t('budget.overdueTableTitle')}
-              </h3>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {t('budget.overdueTableSub')}
-              </p>
-            </div>
-            <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-              {t('budget.uiOnlyBadge')}
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-start text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
-                  <th className="px-3 py-3 text-start">Date</th>
-                  <th className="px-3 py-3 text-start">status</th>
-                  <th className="px-3 py-3 text-end">invoice total</th>
-                  <th className="px-3 py-3 text-end">Collected</th>
-                  <th className="px-3 py-3 text-end">balance</th>
-                  <th className="px-3 py-3 text-start">Overdue</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="px-4 py-10 text-center text-xs text-slate-400 dark:text-slate-500"
-                  >
-                    {t('budget.tableEmptyNote')}
-                  </td>
-                </tr>
-              </tbody>
-              <tfoot>
-                <tr className="border-t border-slate-200 bg-slate-50/80 font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-200">
-                  <td className="px-3 py-3 text-start">{t('budget.totalRow')}</td>
-                  <td className="px-3 py-3 text-start">—</td>
-                  <td className="tabular-nums px-3 py-3 text-end">—</td>
-                  <td className="tabular-nums px-3 py-3 text-end">—</td>
-                  <td className="tabular-nums px-3 py-3 text-end">—</td>
-                  <td className="px-3 py-3 text-start">—</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </article>
+        {/* Right: Live Invoices Overdue Table (8 Columns) */}
+        <InvoicesOverdueTable
+          rows={invoicesOverdueRows}
+          statuses={invoiceStatuses}
+          loading={chartLoading}
+          error={chartError}
+          expandedWidth={expandOverdueTable}
+          onToggleExpandWidth={() => setExpandOverdueTable((prev) => !prev)}
+        />
       </section>
     </div>
   );

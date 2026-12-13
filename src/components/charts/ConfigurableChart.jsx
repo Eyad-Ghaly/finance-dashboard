@@ -133,7 +133,7 @@ export default function ConfigurableChart({ chart, metrics, refreshTick = 0, onE
 
   const gridColor = isDark ? '#334155' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
-  const tooltip = <Tooltip content={({ active, payload, label: tooltipLabel }) => active && payload?.length ? <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
+  const tooltip = <Tooltip cursor={{ fill: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(15, 23, 42, 0.04)', stroke: gridColor }} content={({ active, payload, label: tooltipLabel }) => active && payload?.length ? <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
     <p className="font-semibold text-slate-900 dark:text-white">{label(tooltipLabel ?? payload[0]?.payload?.name)}</p>
     <p className="mt-1 text-slate-600 dark:text-slate-300" dir="auto">{measureLabel}: {Number(payload[0].value).toLocaleString()}</p>
   </div> : null} />;

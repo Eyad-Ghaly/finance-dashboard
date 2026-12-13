@@ -130,6 +130,9 @@ export default function FinancialWaterfallChart({ data = [], loading = false }) 
                 width={52}
               />
               <Tooltip
+                cursor={{
+                  fill: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(15, 23, 42, 0.04)',
+                }}
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const item = payload[0]?.payload;
