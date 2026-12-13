@@ -11,6 +11,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -82,8 +83,8 @@ function CustomYAxisTick({
   payload,
   rowMap,
   viewMode,
-  isClickable,
-  onSelectContact,
+  isRowDimmed,
+  onClickRow,
   tickColor,
   primaryColor,
   fontFamily,
@@ -92,23 +93,29 @@ function CustomYAxisTick({
   const row = rowMap.get(payload?.value);
   if (!row) return null;
 
+  const dimmed = isRowDimmed ? isRowDimmed(row) : false;
+  const opacity = dimmed ? 0.35 : 1;
+
   const handleClick = () => {
-    if (isClickable && row.rawContactName && onSelectContact) {
-      onSelectContact(row.rawContactName);
-    }
+    if (onClickRow) onClickRow(row);
   };
 
   if (viewMode === 'expanded') {
     const line1 = truncateText(row.displayContact, maxChars);
     const line2 = truncateText(row.displayProject, maxChars + 2);
     return (
-      <g transform={`translate(${x},${y})`}>
+      <g
+        transform={`translate(${x},${y})`}
+        onClick={handleClick}
+        style={{ cursor: onClickRow ? 'pointer' : 'default' }}
+      >
         <title>{`${row.displayContact} — ${row.displayProject}`}</title>
         <text
           x={-8}
           y={-5}
           textAnchor="end"
           fill={primaryColor}
+          fillOpacity={opacity}
           fontSize={11}
           fontWeight={600}
           style={{ fontFamily, unicodeBidi: 'plaintext' }}
@@ -120,6 +127,7 @@ function CustomYAxisTick({
           y={10}
           textAnchor="end"
           fill={tickColor}
+          fillOpacity={opacity}
           fontSize={10.5}
           style={{ fontFamily, unicodeBidi: 'plaintext' }}
         >
@@ -134,7 +142,7 @@ function CustomYAxisTick({
     <g
       transform={`translate(${x},${y})`}
       onClick={handleClick}
-      style={{ cursor: isClickable ? 'pointer' : 'default' }}
+      style={{ cursor: onClickRow ? 'pointer' : 'default' }}
     >
       <title>{row.displayLabel}</title>
       <text
@@ -142,8 +150,9 @@ function CustomYAxisTick({
         y={4}
         textAnchor="end"
         fill={primaryColor}
+        fillOpacity={opacity}
         fontSize={11.5}
-        fontWeight={500}
+        fontWeight={dimmed ? 400 : 600}
         style={{ fontFamily, unicodeBidi: 'plaintext' }}
       >
         {label}
@@ -220,6 +229,10 @@ export default function ContactBudgetBarChart({
   byProject = [],
   byContactProject = [],
   selectedContactFilter = 'All',
+  selectedCustomer = null,
+  selectedProject = null,
+  onSelectCustomer,
+  onSelectProject,
   loading = false,
   error = null,
   expandedWidth = false,
@@ -229,11 +242,12 @@ export default function ContactBudgetBarChart({
   const { isDark } = useTheme();
 
   // Power BI hierarchy modes:
-  // - 'contacts' (Level 1: contact_name, click any customer to drill into their projects)
+  // - 'contacts' (Level 1: contact_name — click cross-filters, or drills down when Drill Mode is on)
   // - 'projects' (Level 2: all project_name — Power BI ↓↓)
   // - 'expanded' (Hierarchy expanded: contact_name + project_name — Power BI ↓̄↓)
   const [viewMode, setViewMode] = useState('contacts');
   const [drilledContact, setDrilledContact] = useState(null);
+  const [drillMode, setDrillMode] = useState(false);
   const [hiddenSeries, setHiddenSeries] = useState(() => new Set());
 
   // Reset single-customer drill-down if the top filter bar changes
@@ -324,6 +338,37 @@ export default function ContactBudgetBarChart({
     setViewMode('contacts');
   };
 
+  const handleRowClick = (clicked) => {
+    if (!clicked) return;
+    if (viewMode === 'contacts' && !drilledContact) {
+      if (drillMode) {
+        handleDrillIntoContact(clicked.rawContactName);
+        return;
+      }
+      if (onSelectCustomer && clicked.rawContactName) {
+        onSelectCustomer(clicked.rawContactName, clicked.displayContact);
+      }
+      return;
+    }
+    if (onSelectProject && clicked.rawProjectName) {
+      onSelectProject(clicked.rawProjectName, clicked.displayProject);
+    }
+  };
+
+  const isRowDimmed = (row) => {
+    if (!row) return false;
+    if (viewMode === 'contacts' && !drilledContact) {
+      return Boolean(selectedCustomer) && row.rawContactName !== selectedCustomer;
+    }
+    if (selectedProject) {
+      return row.rawProjectName !== selectedProject;
+    }
+    if (selectedCustomer) {
+      return row.rawContactName !== selectedCustomer;
+    }
+    return false;
+  };
+
   const handleDrillUp = () => {
     if (drilledContact) {
       setDrilledContact(null);
@@ -335,7 +380,7 @@ export default function ContactBudgetBarChart({
   };
 
   const canDrillUp = Boolean(drilledContact) || viewMode !== 'contacts';
-  const isContactClickable = viewMode === 'contacts' && !drilledContact;
+  const isInteractive = Boolean(onSelectCustomer || onSelectProject || drillMode);
 
   const gridColor = isDark ? '#334155' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
@@ -409,12 +454,26 @@ export default function ContactBudgetBarChart({
             <button
               type="button"
               onClick={() => {
-                setDrilledContact(null);
-                setViewMode('contacts');
+                if (viewMode === 'contacts' && !drilledContact) {
+                  setDrillMode((prev) => !prev);
+                } else {
+                  setDrilledContact(null);
+                  setViewMode('contacts');
+                }
               }}
-              title={t('budget.chartModeContactsTip')}
-              className={`${btnBase} ${
-                viewMode === 'contacts' && !drilledContact ? btnActive : btnIdle
+              title={
+                viewMode === 'contacts' && !drilledContact
+                  ? drillMode
+                    ? t('crossFilter.drillModeOn')
+                    : t('crossFilter.drillModeOff')
+                  : t('budget.chartModeContactsTip')
+              }
+              className={`${btnBase} cursor-pointer ${
+                viewMode === 'contacts' && !drilledContact
+                  ? drillMode
+                    ? 'bg-amber-600 text-white shadow-xs dark:bg-amber-500'
+                    : btnActive
+                  : btnIdle
               }`}
             >
               <ArrowDown className="h-3.5 w-3.5" />
@@ -526,9 +585,9 @@ export default function ContactBudgetBarChart({
 
         {!loading && chartRows.length > 0 && (
           <span className="text-[11px] text-slate-400 dark:text-slate-500">
-            {isContactClickable
+            {viewMode === 'contacts' && !drilledContact && drillMode
               ? t('budget.chartDrillHint')
-              : t('budget.chartItemCount', { count: chartRows.length })}
+              : t('crossFilter.clickHint')}
           </span>
         )}
       </div>
@@ -560,7 +619,7 @@ export default function ContactBudgetBarChart({
                   barGap={3}
                   barCategoryGap={visibleSeriesCount === 3 ? '20%' : '26%'}
                   onClick={(state) => {
-                    if (!isContactClickable) return;
+                    if (!isInteractive) return;
                     const byLabel =
                       state?.activeLabel !== undefined
                         ? rowMap.get(String(state.activeLabel))
@@ -569,9 +628,7 @@ export default function ContactBudgetBarChart({
                     const byIdx =
                       Number.isInteger(idx) && idx >= 0 ? chartRows[idx] : null;
                     const clicked = byLabel || byIdx;
-                    if (clicked?.rawContactName) {
-                      handleDrillIntoContact(clicked.rawContactName);
-                    }
+                    if (clicked) handleRowClick(clicked);
                   }}
                 >
                   <CartesianGrid
@@ -602,8 +659,8 @@ export default function ContactBudgetBarChart({
                       <CustomYAxisTick
                         rowMap={rowMap}
                         viewMode={drilledContact ? 'projects' : viewMode}
-                        isClickable={isContactClickable}
-                        onSelectContact={handleDrillIntoContact}
+                        isRowDimmed={isRowDimmed}
+                        onClickRow={isInteractive ? handleRowClick : undefined}
                         tickColor={tickColor}
                         primaryColor={primaryLabelColor}
                         fontFamily={chartFontFamily}
@@ -637,15 +694,22 @@ export default function ContactBudgetBarChart({
                           fill={series.color}
                           radius={[0, 4, 4, 0]}
                           barSize={11}
-                          cursor={isContactClickable ? 'pointer' : 'default'}
+                          cursor={isInteractive ? 'pointer' : 'default'}
                           onClick={(barData, idx) => {
-                            if (!isContactClickable) return;
+                            if (!isInteractive) return;
                             const clicked = barData?.payload || chartRows[idx];
-                            if (clicked?.rawContactName) {
-                              handleDrillIntoContact(clicked.rawContactName);
-                            }
+                            if (clicked) handleRowClick(clicked);
                           }}
-                        />
+                        >
+                          {chartRows.map((row) => (
+                            <Cell
+                              key={`${series.key}-${row.rowId}`}
+                              fill={series.color}
+                              fillOpacity={isRowDimmed(row) ? 0.3 : 1}
+                              cursor={isInteractive ? 'pointer' : 'default'}
+                            />
+                          ))}
+                        </Bar>
                       )
                   )}
                 </BarChart>

@@ -167,6 +167,8 @@ function CustomTooltip({ active, payload, t, isRtl }) {
 export default function RunningBalanceLineChart({
   data = [],
   lastMovementDate = null,
+  selectedDate = null,
+  onSelectDate,
   loading = false,
   error = null,
   expandedWidth = false,
@@ -176,8 +178,10 @@ export default function RunningBalanceLineChart({
   const { isDark } = useTheme();
   const [hiddenSeries, setHiddenSeries] = useState(() => new Set());
 
-  const { xTicks, hasNegative } = useMemo(() => {
-    if (!data.length) return { xTicks: [], hasNegative: false };
+  const { xTicks, hasNegative, selectedTs, tsMap } = useMemo(() => {
+    if (!data.length) {
+      return { xTicks: [], hasNegative: false, selectedTs: null, tsMap: new Map() };
+    }
     const minTs = data[0].ts;
     const maxTs = data[data.length - 1].ts;
     const neg = data.some(
@@ -185,11 +189,15 @@ export default function RunningBalanceLineChart({
         (pt.runningSo !== null && pt.runningSo < 0) ||
         (pt.runningInv !== null && pt.runningInv < 0)
     );
+    const map = new Map(data.map((pt) => [pt.ts, pt]));
+    const matched = selectedDate ? data.find((pt) => pt.date === selectedDate) : null;
     return {
       xTicks: buildCalendarTicks(minTs, maxTs),
       hasNegative: neg,
+      selectedTs: matched ? matched.ts : null,
+      tsMap: map,
     };
-  }, [data]);
+  }, [data, selectedDate]);
 
   const toggleSeries = (key) => {
     setHiddenSeries((prev) => {
@@ -314,6 +322,23 @@ export default function RunningBalanceLineChart({
               <LineChart
                 data={data}
                 margin={{ top: 12, right: 20, bottom: 8, left: 6 }}
+                style={{ cursor: onSelectDate ? 'pointer' : 'default' }}
+                onClick={(state) => {
+                  if (!onSelectDate) return;
+                  const byTs =
+                    state?.activeLabel !== undefined
+                      ? tsMap.get(Number(state.activeLabel))
+                      : null;
+                  const idx = Number(state?.activeTooltipIndex);
+                  const byIdx = Number.isInteger(idx) && idx >= 0 ? data[idx] : null;
+                  const clicked = byTs || byIdx;
+                  if (clicked?.date) {
+                    onSelectDate(
+                      clicked.date,
+                      formatFullDateLabel(clicked.date, t, isRtl)
+                    );
+                  }
+                }}
               >
                 <CartesianGrid
                   strokeDasharray="2 4"
@@ -354,6 +379,14 @@ export default function RunningBalanceLineChart({
                     strokeDasharray="3 3"
                   />
                 )}
+                {selectedTs !== null && (
+                  <ReferenceLine
+                    x={selectedTs}
+                    stroke={isDark ? '#6296bc' : '#1f5a93'}
+                    strokeWidth={2}
+                    strokeDasharray="4 2"
+                  />
+                )}
                 <Tooltip
                   content={<CustomTooltip t={t} isRtl={isRtl} />}
                   cursor={{ stroke: cursorColor, strokeWidth: 1 }}
@@ -369,12 +402,38 @@ export default function RunningBalanceLineChart({
                         name={t(series.labelKey)}
                         stroke={series.color}
                         strokeWidth={2.25}
-                        dot={false}
+                        dot={
+                          selectedDate
+                            ? (dotProps) => {
+                                const { cx, cy, payload } = dotProps;
+                                if (
+                                  cx == null ||
+                                  cy == null ||
+                                  payload?.date !== selectedDate ||
+                                  payload?.[series.key] === null
+                                ) {
+                                  return null;
+                                }
+                                return (
+                                  <circle
+                                    key={`sel-${series.key}-${payload.date}`}
+                                    cx={cx}
+                                    cy={cy}
+                                    r={5.5}
+                                    fill={series.color}
+                                    stroke={isDark ? '#0f172a' : '#ffffff'}
+                                    strokeWidth={2}
+                                  />
+                                );
+                              }
+                            : false
+                        }
                         activeDot={{
                           r: 4.5,
                           fill: series.color,
                           stroke: isDark ? '#0f172a' : '#ffffff',
                           strokeWidth: 1.5,
+                          style: { cursor: onSelectDate ? 'pointer' : 'default' },
                         }}
                         connectNulls={false}
                         isAnimationActive={false}

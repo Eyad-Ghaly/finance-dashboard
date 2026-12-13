@@ -40,6 +40,8 @@ const COLUMNS = [
 
 export default function ProjectsSummaryTable({
   rows = [],
+  selectedProject = null,
+  onSelectProject,
   loading = false,
   error = null,
   expandedWidth = false,
@@ -262,10 +264,23 @@ export default function ProjectsSummaryTable({
                   </td>
                 </tr>
               ) : (
-                filteredAndSorted.map((row) => (
+                filteredAndSorted.map((row) => {
+                  const isSelected =
+                    Boolean(selectedProject) && row.projectName === selectedProject;
+                  const isDimmed = Boolean(selectedProject) && !isSelected;
+                  return (
                   <tr
                     key={row.projectName}
-                    className="odd:bg-white even:bg-slate-50/75 transition-colors hover:bg-indigo-50/50 dark:odd:bg-slate-900 dark:even:bg-slate-800/30 dark:hover:bg-indigo-950/30"
+                    onClick={() => onSelectProject?.(row.projectName)}
+                    className={`transition-all ${
+                      onSelectProject ? 'cursor-pointer' : ''
+                    } ${
+                      isSelected
+                        ? 'bg-indigo-50/90 ring-1 ring-inset ring-indigo-500/40 dark:bg-indigo-950/55 dark:ring-indigo-400/40'
+                        : isDimmed
+                          ? 'odd:bg-white even:bg-slate-50/75 opacity-35 hover:opacity-80 dark:odd:bg-slate-900 dark:even:bg-slate-800/30'
+                          : 'odd:bg-white even:bg-slate-50/75 hover:bg-indigo-50/50 dark:odd:bg-slate-900 dark:even:bg-slate-800/30 dark:hover:bg-indigo-950/30'
+                    }`}
                   >
                     <td
                       className="max-w-[260px] px-3.5 py-2.5 text-start font-medium text-slate-800 dark:text-slate-100"
@@ -328,7 +343,8 @@ export default function ProjectsSummaryTable({
                       {renderCellAmount(row.totalCogs, row.hasCogs)}
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
 

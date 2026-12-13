@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -20,7 +20,9 @@ import ContactBudgetBarChart from '../components/charts/ContactBudgetBarChart';
 import RunningBalanceLineChart from '../components/charts/RunningBalanceLineChart';
 import InvoicesOverdueTable from '../components/dashboard/InvoicesOverdueTable';
 import ProjectsSummaryTable from '../components/dashboard/ProjectsSummaryTable';
+import CrossFilterBar from '../components/ui/CrossFilterBar';
 import KpiCard from '../components/ui/KpiCard';
+import { useCrossFilter } from '../context/CrossFilterContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useProjectBudgetContactChart } from '../hooks/useProjectBudgetContactChart';
 import { useProjectBudgetKpis } from '../hooks/useProjectBudgetKpis';
@@ -58,7 +60,13 @@ export default function ProjectBudget() {
   const [expandProjectsTable, setExpandProjectsTable] = useState(false);
   const [expandOverdueTable, setExpandOverdueTable] = useState(false);
 
-  const { kpis, loading, error, refetch } = useProjectBudgetKpis();
+  const crossFilter = useCrossFilter('budget');
+  const customerEntry = crossFilter.getEntry('customer');
+  const projectEntry = crossFilter.getEntry('project');
+  const statusEntry = crossFilter.getEntry('status');
+  const dateEntry = crossFilter.getEntry('date');
+
+  const { kpis: globalKpis, loading, error, refetch } = useProjectBudgetKpis();
   const {
     contactList,
     byContact,
@@ -69,10 +77,31 @@ export default function ProjectBudget() {
     projectsSummaryRows,
     invoicesOverdueRows,
     invoiceStatuses,
+    filteredBudgetKpis,
     loading: chartLoading,
     error: chartError,
     refetch: refetchChart,
-  } = useProjectBudgetContactChart({ dateFrom, dateTo, contactName });
+  } = useProjectBudgetContactChart({
+    dateFrom,
+    dateTo,
+    contactName,
+    selectedCustomer: customerEntry?.value ?? null,
+    selectedCustomerSource: customerEntry?.source ?? null,
+    selectedProject: projectEntry?.value ?? null,
+    selectedProjectSource: projectEntry?.source ?? null,
+    selectedStatus: statusEntry?.value ?? null,
+    selectedStatusSource: statusEntry?.source ?? null,
+    selectedDate: dateEntry?.value ?? null,
+  });
+
+  // Dynamically blend client-side filtered KPIs when any slicer or cross-filter is active
+  const kpis = useMemo(() => {
+    if (!filteredBudgetKpis) return globalKpis;
+    return {
+      ...globalKpis,
+      ...filteredBudgetKpis,
+    };
+  }, [globalKpis, filteredBudgetKpis]);
 
   const isAnyLoading = loading || chartLoading;
   const handleRefreshAll = () => {
@@ -80,11 +109,49 @@ export default function ProjectBudget() {
     refetchChart();
   };
 
-  const hasFilters = dateFrom !== '' || dateTo !== '' || contactName !== 'All';
+  const hasFilters =
+    dateFrom !== '' ||
+    dateTo !== '' ||
+    contactName !== 'All' ||
+    crossFilter.hasActiveFilters;
+
   const clearFilters = () => {
     setDateFrom('');
     setDateTo('');
     setContactName('All');
+    crossFilter.clearAll();
+  };
+
+  const handleSelectCustomer = (rawContact, displayLabel, source) => {
+    crossFilter.toggle('customer', rawContact, {
+      label: displayLabel || rawContact,
+      dimensionLabel: t('crossFilter.dimCustomer'),
+      source,
+    });
+  };
+
+  const handleSelectProject = (rawProject, displayLabel, source) => {
+    crossFilter.toggle('project', rawProject, {
+      label: displayLabel || rawProject,
+      dimensionLabel: t('crossFilter.dimProject'),
+      source,
+    });
+  };
+
+  const handleSelectStatus = (statusNorm, displayLabel, source) => {
+    crossFilter.toggle('status', statusNorm, {
+      label: displayLabel || statusNorm,
+      dimensionLabel: t('crossFilter.dimStatus'),
+      source,
+    });
+  };
+
+  const handleSelectDate = (isoDate, displayLabel) => {
+    crossFilter.toggle('date', isoDate, {
+      label: displayLabel || isoDate,
+      dimensionLabel: t('crossFilter.dimDate'),
+      source: 'runningBalance',
+    });
   };
 
   const salesGroupCards = [
@@ -244,6 +311,11 @@ export default function ProjectBudget() {
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
               {t('budget.liveBadge')}
             </span>
+            {crossFilter.hasActiveFilters && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                {t('crossFilter.filteredBadge')}
+              </span>
+            )}
           </div>
         </div>
 
@@ -341,6 +413,12 @@ export default function ProjectBudget() {
         )}
       </section>
 
+      <CrossFilterBar
+        entries={crossFilter.activeEntries}
+        onRemove={crossFilter.clear}
+        onClearAll={crossFilter.clearAll}
+      />
+
       {/* Group 1: Sales & Collections (7 cards) */}
       <section className="space-y-3">
         <h3 className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
@@ -385,6 +463,14 @@ export default function ProjectBudget() {
           byProject={byProject}
           byContactProject={byContactProject}
           selectedContactFilter={contactName}
+          selectedCustomer={customerEntry?.value ?? null}
+          selectedProject={projectEntry?.value ?? null}
+          onSelectCustomer={(raw, label) =>
+            handleSelectCustomer(raw, label, 'contactChart')
+          }
+          onSelectProject={(raw, label) =>
+            handleSelectProject(raw, label, 'contactChart')
+          }
           loading={chartLoading}
           error={chartError}
           expandedWidth={expandContactChart}
@@ -395,6 +481,8 @@ export default function ProjectBudget() {
         <RunningBalanceLineChart
           data={runningBalanceSeries}
           lastMovementDate={lastMovementDate}
+          selectedDate={dateEntry?.value ?? null}
+          onSelectDate={handleSelectDate}
           loading={chartLoading}
           error={chartError}
           expandedWidth={expandRunningChart}
@@ -407,6 +495,10 @@ export default function ProjectBudget() {
         {/* Left: Live Projects Summary Table (7 Columns) */}
         <ProjectsSummaryTable
           rows={projectsSummaryRows}
+          selectedProject={projectEntry?.value ?? null}
+          onSelectProject={(projectName) =>
+            handleSelectProject(projectName, projectName, 'projectsTable')
+          }
           loading={chartLoading}
           error={chartError}
           expandedWidth={expandProjectsTable}
@@ -417,6 +509,14 @@ export default function ProjectBudget() {
         <InvoicesOverdueTable
           rows={invoicesOverdueRows}
           statuses={invoiceStatuses}
+          selectedCustomer={customerEntry?.value ?? null}
+          selectedStatus={statusEntry?.value ?? null}
+          onSelectCustomer={(raw, label) =>
+            handleSelectCustomer(raw, label, 'invoicesTable')
+          }
+          onSelectStatus={(statusNorm, label) =>
+            handleSelectStatus(statusNorm, label, 'invoicesTable')
+          }
           loading={chartLoading}
           error={chartError}
           expandedWidth={expandOverdueTable}

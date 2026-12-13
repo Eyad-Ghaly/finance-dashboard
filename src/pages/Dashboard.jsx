@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Activity,
   Coins,
@@ -18,8 +18,10 @@ import {
 import ExpenseBreakdownChart from '../components/charts/ExpenseBreakdownChart';
 import FinancialWaterfallChart from '../components/charts/FinancialWaterfallChart';
 import MonthlyComboChart from '../components/charts/MonthlyComboChart';
+import CrossFilterBar from '../components/ui/CrossFilterBar';
 import KpiCard from '../components/ui/KpiCard';
 import TargetGaugeCard from '../components/ui/TargetGaugeCard';
+import { useCrossFilter } from '../context/CrossFilterContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useFinancialKpis } from '../hooks/useFinancialKpis';
 
@@ -58,6 +60,11 @@ export default function Dashboard() {
   const { t } = useLanguage();
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const crossFilter = useCrossFilter('financial');
+
+  const selectedMonthKey = crossFilter.getValue('month');
+  const selectedWaterfall = crossFilter.getValue('waterfall');
+  const selectedExpense = crossFilter.getValue('expense');
 
   const {
     kpis,
@@ -73,43 +80,129 @@ export default function Dashboard() {
   } = useFinancialKpis({ dateFrom, dateTo });
 
   const isAnyLoading = loading || expensesLoading || monthlyLoading;
-  const hasFilters = dateFrom !== '' || dateTo !== '';
+  const hasFilters = dateFrom !== '' || dateTo !== '' || crossFilter.hasActiveFilters;
 
   const clearFilters = () => {
     setDateFrom('');
     setDateTo('');
+    crossFilter.clearAll();
+  };
+
+  // Client-side cross-filter recalculation when a specific month is selected on MonthlyComboChart
+  const selectedMonthRow = useMemo(
+    () =>
+      selectedMonthKey
+        ? monthlySeries.find((m) => m.monthKey === selectedMonthKey) || null
+        : null,
+    [monthlySeries, selectedMonthKey]
+  );
+
+  const effectiveKpis = useMemo(() => {
+    if (!selectedMonthRow) return kpis;
+    const monthNetRev = selectedMonthRow.netRevenue2;
+    const monthCogs = selectedMonthRow.cogs;
+    const monthExp = selectedMonthRow.expense2;
+    const monthGrossProfit = monthNetRev - monthCogs;
+    const monthNetProfit = selectedMonthRow.net;
+    return {
+      ...kpis,
+      netRevenue: monthNetRev,
+      cogs: monthCogs,
+      expense: monthExp,
+      grossProfit: monthGrossProfit,
+      netProfit: monthNetProfit,
+    };
+  }, [kpis, selectedMonthRow]);
+
+  const effectiveWaterfall = useMemo(() => {
+    if (!selectedMonthRow) return waterfall;
+    return [
+      { category: 'Net Revenue', amount: selectedMonthRow.netRevenue2, isTotal: false },
+      { category: 'Cost of Goods Sold', amount: -selectedMonthRow.cogs, isTotal: false },
+      {
+        category: 'Total Operating Expenses',
+        amount: -selectedMonthRow.expense2,
+        isTotal: false,
+      },
+      { category: 'Total', amount: selectedMonthRow.net, isTotal: true },
+    ];
+  }, [waterfall, selectedMonthRow]);
+
+  const effectiveExpenseBreakdown = useMemo(() => {
+    if (!selectedMonthRow) return expenseBreakdown;
+    const list = [];
+    if (Math.abs(selectedMonthRow.cogs) > 0.005) {
+      list.push({ name: 'COGS Expenses', value: Math.abs(selectedMonthRow.cogs) });
+    }
+    if (Math.abs(selectedMonthRow.expense2) > 0.005) {
+      list.push({ name: 'Operating Expenses', value: Math.abs(selectedMonthRow.expense2) });
+    }
+    return list;
+  }, [expenseBreakdown, selectedMonthRow]);
+
+  const highlightedMonthlySeries = useMemo(() => {
+    if (selectedExpense) return 'expense';
+    if (!selectedWaterfall) return null;
+    const low = selectedWaterfall.toLowerCase();
+    if (low.includes('revenue')) return 'revenue';
+    if (low.includes('total') || low.includes('profit')) return 'net';
+    return 'expense';
+  }, [selectedWaterfall, selectedExpense]);
+
+  const handleSelectMonth = (row) => {
+    crossFilter.toggle('month', row.monthKey, {
+      label: `${row.monthName} ${row.year}`,
+      dimensionLabel: t('crossFilter.dimMonth'),
+      source: 'monthlyCombo',
+    });
+  };
+
+  const handleSelectWaterfall = (name) => {
+    crossFilter.toggle('waterfall', name, {
+      label: name,
+      dimensionLabel: t('crossFilter.dimMetric'),
+      source: 'waterfall',
+    });
+  };
+
+  const handleSelectExpense = (name) => {
+    crossFilter.toggle('expense', name, {
+      label: name,
+      dimensionLabel: t('crossFilter.dimExpense'),
+      source: 'expenseBreakdown',
+    });
   };
 
   const bottomGridCards = [
     {
       title: t('financial.kpiCurrentLiability'),
-      value: kpis.currentLiability,
+      value: effectiveKpis.currentLiability,
       icon: CreditCard,
     },
     {
       title: t('financial.kpiTotalAssets'),
-      value: kpis.totalAssets,
+      value: effectiveKpis.totalAssets,
       icon: Landmark,
     },
     {
       title: t('financial.kpiExpense'),
-      value: kpis.expense,
+      value: effectiveKpis.expense,
       icon: Receipt,
     },
     {
       title: t('financial.kpiCogs'),
-      value: kpis.cogs,
+      value: effectiveKpis.cogs,
       icon: Layers,
     },
     {
       title: t('financial.kpiTotalDp'),
-      value: kpis.totalDp,
+      value: effectiveKpis.totalDp,
       icon: Coins,
-      cardLoading: loading || (monthlyLoading && kpis.totalDp === null),
+      cardLoading: loading || (monthlyLoading && effectiveKpis.totalDp === null),
     },
     {
       title: t('financial.kpiDpBalance'),
-      value: kpis.dpBalance,
+      value: effectiveKpis.dpBalance,
       icon: Wallet,
     },
   ];
@@ -128,6 +221,11 @@ export default function Dashboard() {
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
               {t('financial.liveBadge')} (RPC)
             </span>
+            {crossFilter.hasActiveFilters && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                {t('crossFilter.filteredBadge')}
+              </span>
+            )}
           </div>
         </div>
 
@@ -206,6 +304,12 @@ export default function Dashboard() {
         )}
       </section>
 
+      <CrossFilterBar
+        entries={crossFilter.activeEntries}
+        onRemove={crossFilter.clear}
+        onClearAll={crossFilter.clearAll}
+      />
+
       {/* Top Row (4 Cards): Ratios & 2026 Target Gauge */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
@@ -265,8 +369,8 @@ export default function Dashboard() {
       <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <KpiCard
           title={t('financial.kpiNetRevenue')}
-          value={formatCompactValue(kpis.netRevenue)}
-          valueTitle={formatFullValue(kpis.netRevenue)}
+          value={formatCompactValue(effectiveKpis.netRevenue)}
+          valueTitle={formatFullValue(effectiveKpis.netRevenue)}
           accent="highlight"
           icon={DollarSign}
           loading={loading}
@@ -274,8 +378,8 @@ export default function Dashboard() {
         />
         <KpiCard
           title={t('financial.kpiGrossProfit')}
-          value={formatCompactValue(kpis.grossProfit)}
-          valueTitle={formatFullValue(kpis.grossProfit)}
+          value={formatCompactValue(effectiveKpis.grossProfit)}
+          valueTitle={formatFullValue(effectiveKpis.grossProfit)}
           accent="highlight"
           icon={TrendingUp}
           loading={loading}
@@ -283,8 +387,8 @@ export default function Dashboard() {
         />
         <KpiCard
           title={t('financial.kpiNetProfit')}
-          value={formatCompactValue(kpis.netProfit)}
-          valueTitle={formatFullValue(kpis.netProfit)}
+          value={formatCompactValue(effectiveKpis.netProfit)}
+          valueTitle={formatFullValue(effectiveKpis.netProfit)}
           accent="highlight"
           icon={PieChart}
           loading={loading}
@@ -328,13 +432,30 @@ export default function Dashboard() {
         </h3>
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div className="lg:col-span-12 xl:col-span-7">
-            <FinancialWaterfallChart data={waterfall} loading={loading} />
+            <FinancialWaterfallChart
+              data={effectiveWaterfall}
+              loading={loading}
+              selectedCategory={selectedWaterfall}
+              onSelectCategory={handleSelectWaterfall}
+            />
           </div>
           <div className="lg:col-span-12 xl:col-span-5">
-            <ExpenseBreakdownChart data={expenseBreakdown} loading={expensesLoading} />
+            <ExpenseBreakdownChart
+              data={effectiveExpenseBreakdown}
+              loading={expensesLoading}
+              selectedExpense={selectedExpense}
+              onSelectExpense={handleSelectExpense}
+            />
           </div>
           <div className="lg:col-span-12">
-            <MonthlyComboChart data={monthlySeries} loading={monthlyLoading} error={monthlyError} />
+            <MonthlyComboChart
+              data={monthlySeries}
+              loading={monthlyLoading}
+              error={monthlyError}
+              selectedMonthKey={selectedMonthKey}
+              highlightedSeries={highlightedMonthlySeries}
+              onSelectMonth={handleSelectMonth}
+            />
           </div>
         </div>
       </section>

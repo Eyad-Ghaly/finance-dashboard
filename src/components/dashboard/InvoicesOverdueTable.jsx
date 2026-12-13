@@ -56,6 +56,10 @@ const COLUMNS = [
 export default function InvoicesOverdueTable({
   rows = [],
   statuses = [],
+  selectedCustomer = null,
+  selectedStatus = null,
+  onSelectCustomer,
+  onSelectStatus,
   loading = false,
   error = null,
   expandedWidth = false,
@@ -303,10 +307,34 @@ export default function InvoicesOverdueTable({
                   </td>
                 </tr>
               ) : (
-                filteredAndSorted.map((row) => (
+                filteredAndSorted.map((row) => {
+                  const hasCrossSelection = Boolean(selectedCustomer || selectedStatus);
+                  const matchesCustomer =
+                    !selectedCustomer || row.contactName === selectedCustomer;
+                  const matchesStatus =
+                    !selectedStatus || row.statusNorm === selectedStatus.toLowerCase();
+                  const isSelected = hasCrossSelection && matchesCustomer && matchesStatus;
+                  const isDimmed = hasCrossSelection && !isSelected;
+                  return (
                   <tr
                     key={row.rowKey}
-                    className="odd:bg-white even:bg-slate-50/75 transition-colors hover:bg-indigo-50/50 dark:odd:bg-slate-900 dark:even:bg-slate-800/30 dark:hover:bg-indigo-950/30"
+                    onClick={() => {
+                      if (onSelectCustomer && row.contactName) {
+                        onSelectCustomer(
+                          row.contactName,
+                          row.customerName || row.contactName
+                        );
+                      }
+                    }}
+                    className={`transition-all ${
+                      onSelectCustomer ? 'cursor-pointer' : ''
+                    } ${
+                      isSelected
+                        ? 'bg-indigo-50/90 ring-1 ring-inset ring-indigo-500/40 dark:bg-indigo-950/55 dark:ring-indigo-400/40'
+                        : isDimmed
+                          ? 'odd:bg-white even:bg-slate-50/75 opacity-35 hover:opacity-80 dark:odd:bg-slate-900 dark:even:bg-slate-800/30'
+                          : 'odd:bg-white even:bg-slate-50/75 hover:bg-indigo-50/50 dark:odd:bg-slate-900 dark:even:bg-slate-800/30 dark:hover:bg-indigo-950/30'
+                    }`}
                   >
                     {/* Date */}
                     <td
@@ -319,13 +347,22 @@ export default function InvoicesOverdueTable({
                     {/* Status */}
                     <td className="whitespace-nowrap border-s border-slate-200/60 px-3 py-2.5 text-start dark:border-slate-800/80">
                       {row.status ? (
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${getStatusBadgeClass(
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            if (!onSelectStatus) return;
+                            e.stopPropagation();
+                            onSelectStatus(
+                              row.statusNorm,
+                              formatStatusLabel(row.statusNorm, row.status, t)
+                            );
+                          }}
+                          className={`inline-flex cursor-pointer items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize transition-opacity hover:opacity-85 ${getStatusBadgeClass(
                             row.statusNorm
                           )}`}
                         >
                           {formatStatusLabel(row.statusNorm, row.status, t)}
-                        </span>
+                        </button>
                       ) : (
                         <span className="text-slate-300 dark:text-slate-600">—</span>
                       )}
@@ -395,7 +432,8 @@ export default function InvoicesOverdueTable({
                       {row.invoiceNumber || '—'}
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
 

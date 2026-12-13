@@ -486,6 +486,18 @@ async function loadRawDataset(userId, forceRefresh = false) {
       const errors = [customers, projects, salesOrders, invoices, payments]
         .map((r) => r.error)
         .filter(Boolean);
+      const totalLoadedRows =
+        customers.data.rows.length +
+        projects.data.rows.length +
+        salesOrders.data.rows.length +
+        invoices.data.rows.length +
+        payments.data.rows.length;
+
+      let error = errors.length > 0 ? errors[0] : null;
+      if (!error && totalLoadedRows === 0) {
+        error =
+          'No rows returned from Supabase tables (Customers, project (f), S O, invoices, customerpayments). Check Row Level Security (RLS) SELECT policies — run supabase_rls_policies.sql in Supabase SQL Editor.';
+      }
 
       const result = {
         customers: customers.data,
@@ -496,10 +508,10 @@ async function loadRawDataset(userId, forceRefresh = false) {
         calendar: calendar.data,
         totalBills: totalBills.data,
         journalReport: journalReport.data,
-        error: errors.length > 0 ? errors[0] : null,
+        error,
       };
 
-      if (errors.length === 0) {
+      if (!error && totalLoadedRows > 0) {
         rawDatasetCache = result;
         rawDatasetCachedAt = Date.now();
       }
@@ -532,6 +544,13 @@ export function useProjectBudgetContactChart({
   dateFrom = '',
   dateTo = '',
   contactName = 'All',
+  selectedCustomer = null,
+  selectedCustomerSource = null,
+  selectedProject = null,
+  selectedProjectSource = null,
+  selectedStatus = null,
+  selectedStatusSource = null,
+  selectedDate = null,
 } = {}) {
   const { user, isDemoMode } = useAuth();
   const userId = user?.id ?? null;
@@ -1031,17 +1050,69 @@ export function useProjectBudgetContactChart({
       soInvoicesByOrderId,
     } = normalizedFacts;
 
+    const effectiveDateTo =
+      selectedDate && (!dateTo || selectedDate < dateTo) ? selectedDate : dateTo;
+
+    const matchContact = (factContact, ignoreCrossCustomer) => {
+      if (contactName !== 'All' && factContact !== contactName) return false;
+      if (!ignoreCrossCustomer && selectedCustomer && factContact !== selectedCustomer) {
+        return false;
+      }
+      return true;
+    };
+
+    const matchProject = (factProject, ignoreCrossProject) => {
+      if (!ignoreCrossProject && selectedProject && factProject !== selectedProject) {
+        return false;
+      }
+      return true;
+    };
+
+    // If an invoice status cross-filter is active, collect matching customers/projects from invoices
+    const statusNormFilter = selectedStatus ? selectedStatus.toLowerCase() : null;
+    let statusAllowedContacts = null;
+    let statusAllowedProjects = null;
+    if (statusNormFilter) {
+      statusAllowedContacts = new Set();
+      statusAllowedProjects = new Set();
+      for (const f of invoiceFacts) {
+        if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+        if (!matchContact(f.contactName, false)) continue;
+        if (!matchProject(f.projectName, false)) continue;
+        if (f.status.toLowerCase() !== statusNormFilter) continue;
+        if (f.contactName) statusAllowedContacts.add(f.contactName);
+        if (f.projectName) statusAllowedProjects.add(f.projectName);
+      }
+    }
+
+    const matchStatusScope = (fact, isInvoice = false, ignoreCrossStatus = false) => {
+      if (!statusNormFilter || ignoreCrossStatus) return true;
+      if (isInvoice) return fact.status.toLowerCase() === statusNormFilter;
+      if (
+        fact.projectName &&
+        fact.projectName !== UNASSIGNED_PROJECT &&
+        statusAllowedProjects.size > 0
+      ) {
+        return statusAllowedProjects.has(fact.projectName);
+      }
+      return statusAllowedContacts.has(fact.contactName);
+    };
+
+    // 1. Contact / Project Clustered Bar Chart (preserves all bars on source chart so non-selected dim to 30%)
+    const contactChartIgnoreCustomer = selectedCustomerSource === 'contactChart';
+    const contactChartIgnoreProject = selectedProjectSource === 'contactChart';
+
     const contactMap = new Map();
     const projectMap = new Map();
     const pairMap = new Map();
 
-    const addFact = (fact, field) => {
-      if (fact.hasDateCol && !matchesDateRange(fact.isoDate, dateFrom, dateTo)) {
+    const addFact = (fact, field, isInvoice = false) => {
+      if (fact.hasDateCol && !matchesDateRange(fact.isoDate, dateFrom, effectiveDateTo)) {
         return;
       }
-      if (contactName !== 'All' && fact.contactName !== contactName) {
-        return;
-      }
+      if (!matchContact(fact.contactName, contactChartIgnoreCustomer)) return;
+      if (!matchProject(fact.projectName, contactChartIgnoreProject)) return;
+      if (!matchStatusScope(fact, isInvoice, false)) return;
 
       // By Contact
       let cEntry = contactMap.get(fact.contactName);
@@ -1100,9 +1171,9 @@ export function useProjectBudgetContactChart({
       pairEntry[field] += fact.amount;
     };
 
-    for (const f of soFacts) addFact(f, 'totalSalesOrder');
-    for (const f of invoiceFacts) addFact(f, 'invoicesTotal');
-    for (const f of paymentFacts) addFact(f, 'paymentAmount');
+    for (const f of soFacts) addFact(f, 'totalSalesOrder', false);
+    for (const f of invoiceFacts) addFact(f, 'invoicesTotal', true);
+    for (const f of paymentFacts) addFact(f, 'paymentAmount', false);
 
     const hasNonZero = (row) =>
       Math.abs(row.totalSalesOrder) > 0.005 ||
@@ -1169,14 +1240,18 @@ export function useProjectBudgetContactChart({
     const movementDatesSet = new Set();
 
     for (const f of soFacts) {
-      if (contactName !== 'All' && f.contactName !== contactName) continue;
+      if (!matchContact(f.contactName, false)) continue;
+      if (!matchProject(f.projectName, false)) continue;
+      if (!matchStatusScope(f, false, false)) continue;
       if (!f.isoDate) continue;
       soByDate.set(f.isoDate, (soByDate.get(f.isoDate) || 0) + f.amount);
       movementDatesSet.add(f.isoDate);
     }
 
     for (const f of invoiceFacts) {
-      if (contactName !== 'All' && f.contactName !== contactName) continue;
+      if (!matchContact(f.contactName, false)) continue;
+      if (!matchProject(f.projectName, false)) continue;
+      if (!matchStatusScope(f, true, false)) continue;
       if (!f.isoDate) continue;
       invByDate.set(f.isoDate, (invByDate.get(f.isoDate) || 0) + f.amount);
       movementDatesSet.add(f.isoDate);
@@ -1321,11 +1396,15 @@ export function useProjectBudgetContactChart({
       return entry;
     };
 
+    const projTableIgnoreProject = selectedProjectSource === 'projectsTable';
+
     // Sales Orders -> Total SO +T, Total SO (sub_total), SO Remaining
     for (const f of soFacts) {
       if (f.projectName === UNASSIGNED_PROJECT) continue;
-      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, dateTo)) continue;
-      if (contactName !== 'All' && f.contactName !== contactName) continue;
+      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+      if (!matchContact(f.contactName, false)) continue;
+      if (!matchProject(f.projectName, projTableIgnoreProject)) continue;
+      if (!matchStatusScope(f, false, false)) continue;
 
       const entry = getOrCreateProjSummary(f.projectName, f.contactName);
       entry.totalSoWithTax += f.amount;
@@ -1342,8 +1421,10 @@ export function useProjectBudgetContactChart({
     // Invoices -> total invoices (invoices (SO) linked via salesorder_id) + collect TargetInvoices containing "INVENTORY"
     const inventoryInvoicesByNum = new Map();
     for (const f of invoiceFacts) {
-      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, dateTo)) continue;
-      if (contactName !== 'All' && f.contactName !== contactName) continue;
+      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+      if (!matchContact(f.contactName, false)) continue;
+      if (!matchProject(f.projectName, projTableIgnoreProject)) continue;
+      if (!matchStatusScope(f, true, false)) continue;
 
       if (f.projectName !== UNASSIGNED_PROJECT && f.salesOrderId) {
         const entry = getOrCreateProjSummary(f.projectName, f.contactName);
@@ -1368,8 +1449,10 @@ export function useProjectBudgetContactChart({
     // Customer Payments -> Total Collected (Amount Applied to Invoice)
     for (const f of paymentFacts) {
       if (f.projectName === UNASSIGNED_PROJECT) continue;
-      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, dateTo)) continue;
-      if (contactName !== 'All' && f.contactName !== contactName) continue;
+      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+      if (!matchContact(f.contactName, false)) continue;
+      if (!matchProject(f.projectName, projTableIgnoreProject)) continue;
+      if (!matchStatusScope(f, false, false)) continue;
 
       const entry = getOrCreateProjSummary(f.projectName, f.contactName);
       entry.totalCollected += f.amount;
@@ -1379,8 +1462,10 @@ export function useProjectBudgetContactChart({
     // Total Bills -> B COGS (ppayment where account type = cost_of_goods_sold & project_name <> BLANK)
     for (const f of billFacts) {
       if (f.projectName === UNASSIGNED_PROJECT) continue;
-      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, dateTo)) continue;
-      if (contactName !== 'All' && f.contactName !== contactName) continue;
+      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+      if (!matchContact(f.contactName, false)) continue;
+      if (!matchProject(f.projectName, projTableIgnoreProject)) continue;
+      if (!matchStatusScope(f, false, false)) continue;
 
       const entry = getOrCreateProjSummary(f.projectName, f.contactName);
       entry.bCogs += f.amount;
@@ -1392,7 +1477,7 @@ export function useProjectBudgetContactChart({
       for (const j of journalFacts) {
         const matchedProjects = inventoryInvoicesByNum.get(j.invNum);
         if (!matchedProjects) continue;
-        if (j.hasDateCol && !matchesDateRange(j.isoDate, dateFrom, dateTo)) continue;
+        if (j.hasDateCol && !matchesDateRange(j.isoDate, dateFrom, effectiveDateTo)) continue;
 
         for (const [pName, cName] of matchedProjects.entries()) {
           const entry = getOrCreateProjSummary(pName, cName);
@@ -1461,11 +1546,16 @@ export function useProjectBudgetContactChart({
     const DAY_MS = 86_400_000;
     const statusSet = new Set();
 
+    const invTableIgnoreCustomer = selectedCustomerSource === 'invoicesTable';
+    const invTableIgnoreStatus = selectedStatusSource === 'invoicesTable';
+
     const invoicesOverdueRows = [];
     for (let idx = 0; idx < invoiceFacts.length; idx++) {
       const f = invoiceFacts[idx];
-      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, dateTo)) continue;
-      if (contactName !== 'All' && f.contactName !== contactName) continue;
+      if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+      if (!matchContact(f.contactName, invTableIgnoreCustomer)) continue;
+      if (!matchProject(f.projectName, false)) continue;
+      if (!matchStatusScope(f, true, invTableIgnoreStatus)) continue;
 
       const statusNorm = f.status.toLowerCase();
       if (f.status) statusSet.add(statusNorm);
@@ -1487,6 +1577,8 @@ export function useProjectBudgetContactChart({
         balance: f.balance,
         hasBalance: f.hasBalance,
         daysOverdue,
+        contactName: f.contactName,
+        projectName: f.projectName,
         customerName: f.customerNameDisplay,
         invoiceNumber: f.invoiceNumber,
       });
@@ -1502,6 +1594,85 @@ export function useProjectBudgetContactChart({
 
     const invoiceStatuses = Array.from(statusSet).sort((a, b) => a.localeCompare(b));
 
+    // ── Filtered Client-Side KPIs (used when any slicer or cross-filter is active) ──
+    const hasAnyBudgetFilter = Boolean(
+      dateFrom ||
+        dateTo ||
+        contactName !== 'All' ||
+        selectedCustomer ||
+        selectedProject ||
+        selectedStatus ||
+        selectedDate
+    );
+
+    let filteredBudgetKpis = null;
+    if (hasAnyBudgetFilter) {
+      let fSoTotal = 0;
+      let fSoCount = 0;
+      let fInvTotal = 0;
+      let fCollected = 0;
+      let fDirectCogs = 0;
+      let fInvJournalCogs = 0;
+      const fInvNums = new Set();
+
+      for (const f of soFacts) {
+        if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+        if (!matchContact(f.contactName, false)) continue;
+        if (!matchProject(f.projectName, false)) continue;
+        if (!matchStatusScope(f, false, false)) continue;
+        fSoTotal += f.amount;
+        fSoCount += 1;
+      }
+
+      for (const f of invoiceFacts) {
+        if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+        if (!matchContact(f.contactName, false)) continue;
+        if (!matchProject(f.projectName, false)) continue;
+        if (!matchStatusScope(f, true, false)) continue;
+        fInvTotal += f.amount;
+        if (f.invNum && f.invNum.includes('inventory')) fInvNums.add(f.invNum);
+      }
+
+      for (const f of paymentFacts) {
+        if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+        if (!matchContact(f.contactName, false)) continue;
+        if (!matchProject(f.projectName, false)) continue;
+        if (!matchStatusScope(f, false, false)) continue;
+        fCollected += f.amount;
+      }
+
+      for (const f of billFacts) {
+        if (f.hasDateCol && !matchesDateRange(f.isoDate, dateFrom, effectiveDateTo)) continue;
+        if (!matchContact(f.contactName, false)) continue;
+        if (!matchProject(f.projectName, false)) continue;
+        if (!matchStatusScope(f, false, false)) continue;
+        fDirectCogs += f.amount;
+      }
+
+      if (fInvNums.size > 0) {
+        for (const j of journalFacts) {
+          if (!fInvNums.has(j.invNum)) continue;
+          if (j.hasDateCol && !matchesDateRange(j.isoDate, dateFrom, effectiveDateTo)) continue;
+          fInvJournalCogs += j.credit;
+        }
+      }
+
+      const fTotalCogs = fDirectCogs + fInvJournalCogs;
+      filteredBudgetKpis = {
+        totalSoPrice: fSoTotal,
+        totalSoCount: fSoCount,
+        soUninvoiced: fSoTotal - fInvTotal,
+        soUncollected: fSoTotal - fCollected,
+        totalInvoices: fInvTotal,
+        collectedAmount: fCollected,
+        directCogs: fDirectCogs,
+        inventoryCogs: fInvJournalCogs,
+        totalCogs: fTotalCogs,
+        cogsPercent: fInvTotal !== 0 ? (fTotalCogs / fInvTotal) * 100 : null,
+        grossProfit: fInvTotal - fTotalCogs,
+      };
+    }
+
     return {
       contactList: allContacts,
       byContact,
@@ -1516,8 +1687,21 @@ export function useProjectBudgetContactChart({
       projectsSummaryTotals,
       invoicesOverdueRows,
       invoiceStatuses,
+      filteredBudgetKpis,
     };
-  }, [normalizedFacts, dateFrom, dateTo, contactName]);
+  }, [
+    normalizedFacts,
+    dateFrom,
+    dateTo,
+    contactName,
+    selectedCustomer,
+    selectedCustomerSource,
+    selectedProject,
+    selectedProjectSource,
+    selectedStatus,
+    selectedStatusSource,
+    selectedDate,
+  ]);
 
   const refetch = useCallback(() => fetchChartData(true), [fetchChartData]);
 
