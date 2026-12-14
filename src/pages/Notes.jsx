@@ -11,12 +11,31 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import CrossFilterBar from '../components/ui/CrossFilterBar';
 import { useAuth } from '../context/AuthContext';
+import { useCrossFilter } from '../context/CrossFilterContext';
 import { useLanguage } from '../context/LanguageContext';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const NOTES_STORAGE_KEY = 'atech_workspace_notes';
 const NOTE_CATEGORIES = ['General', 'Financial', 'Budget', 'Inventory'];
+const CATEGORY_BAR_COLORS = {
+  General: '#2563A6',
+  Financial: '#559C61',
+  Budget: '#669BBC',
+  Inventory: '#D97706',
+};
+
+function extractNoteDay(note) {
+  const raw = note?.updated_at || note?.created_at;
+  if (!raw) return '';
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 const EMPTY_FORM = {
   title: '',
@@ -54,6 +73,14 @@ function isMissingNotesTableError(err) {
 export default function Notes() {
   const { user, isDemoMode } = useAuth();
   const { t } = useLanguage();
+  const {
+    activeEntries: crossFilterEntries,
+    hasActiveFilters: hasCrossFilters,
+    getValue: getCrossValue,
+    toggle: toggleCrossFilter,
+    clear: clearCrossFilter,
+    clearAll: clearAllCrossFilters,
+  } = useCrossFilter('notes');
 
   const [notes, setNotes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -64,6 +91,9 @@ export default function Notes() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [pinnedOnly, setPinnedOnly] = useState(false);
+
+  const selectedCrossCategory = getCrossValue('category');
+  const selectedCrossDay = getCrossValue('day');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingNote, setEditingNote] = useState(null);
@@ -110,23 +140,77 @@ export default function Notes() {
     fetchNotes();
   }, [fetchNotes]);
 
-  const filteredNotes = useMemo(() => {
+  // Notes filtered by top-level slicers + selectedCrossDay (before category cross-filter)
+  // so the Category Breakdown visual preserves all 4 categories with Power BI dimming.
+  const baseNotesForCategoryBreakdown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return [...notes]
+    return notes.filter((note) => {
+      if (pinnedOnly && !note.pinned) return false;
+      if (categoryFilter !== 'All' && (note.category || 'General') !== categoryFilter) {
+        return false;
+      }
+      if (selectedCrossDay && extractNoteDay(note) !== selectedCrossDay) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (note.title || '').toLowerCase().includes(q) ||
+        (note.content || '').toLowerCase().includes(q)
+      );
+    });
+  }, [notes, search, categoryFilter, pinnedOnly, selectedCrossDay]);
+
+  const categoryBreakdown = useMemo(() => {
+    const counts = Object.fromEntries(NOTE_CATEGORIES.map((c) => [c, 0]));
+    for (const note of baseNotesForCategoryBreakdown) {
+      const cat = NOTE_CATEGORIES.includes(note.category) ? note.category : 'General';
+      counts[cat] += 1;
+    }
+    const total = baseNotesForCategoryBreakdown.length;
+    return NOTE_CATEGORIES.map((cat) => ({
+      category: cat,
+      count: counts[cat],
+      pct: total > 0 ? (counts[cat] / total) * 100 : 0,
+    }));
+  }, [baseNotesForCategoryBreakdown]);
+
+  const filteredNotes = useMemo(() => {
+    return [...baseNotesForCategoryBreakdown]
       .filter((note) => {
-        if (pinnedOnly && !note.pinned) return false;
-        if (categoryFilter !== 'All' && note.category !== categoryFilter) return false;
-        if (!q) return true;
-        return (
-          (note.title || '').toLowerCase().includes(q) ||
-          (note.content || '').toLowerCase().includes(q)
-        );
+        if (
+          selectedCrossCategory &&
+          (note.category || 'General') !== selectedCrossCategory
+        ) {
+          return false;
+        }
+        return true;
       })
       .sort((a, b) => {
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-        return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
+        return (
+          new Date(b.updated_at || b.created_at || 0) -
+          new Date(a.updated_at || a.created_at || 0)
+        );
       });
-  }, [notes, search, categoryFilter, pinnedOnly]);
+  }, [baseNotesForCategoryBreakdown, selectedCrossCategory]);
+
+  const handleSelectCategory = (cat, source = 'categoryBar') => {
+    const value = cat || 'General';
+    toggleCrossFilter('category', value, {
+      label: t(`notes.cat${value}`, undefined, value),
+      dimensionLabel: t('crossFilter.dimCategory'),
+      source,
+    });
+  };
+
+  const handleSelectDay = (dayIso, displayLabel) => {
+    if (!dayIso) return;
+    toggleCrossFilter('day', dayIso, {
+      label: displayLabel || dayIso,
+      dimensionLabel: t('crossFilter.dimDay'),
+      source: 'notesList',
+    });
+  };
 
   const openCreateModal = () => {
     setEditingNote(null);
@@ -247,7 +331,18 @@ export default function Notes() {
     }
   };
 
-  const hasFilters = search.trim() !== '' || categoryFilter !== 'All' || pinnedOnly;
+  const hasFilters =
+    search.trim() !== '' ||
+    categoryFilter !== 'All' ||
+    pinnedOnly ||
+    hasCrossFilters;
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setCategoryFilter('All');
+    setPinnedOnly(false);
+    clearAllCrossFilters();
+  };
 
   return (
     <div className="space-y-6">
@@ -269,6 +364,11 @@ export default function Notes() {
             >
               {usingSupabase ? t('notes.liveBadge') : t('notes.localBadge')}
             </span>
+            {hasCrossFilters && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                {t('crossFilter.filteredBadge')}
+              </span>
+            )}
           </div>
         </div>
 
@@ -347,11 +447,7 @@ export default function Notes() {
         {hasFilters && (
           <button
             type="button"
-            onClick={() => {
-              setSearch('');
-              setCategoryFilter('All');
-              setPinnedOnly(false);
-            }}
+            onClick={clearAllFilters}
             className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
           >
             {t('builder.clearFilters')}
@@ -362,6 +458,65 @@ export default function Notes() {
           {t('notes.countLabel', { count: filteredNotes.length })}
         </span>
       </section>
+
+      {/* Active Cross-Filter Chips */}
+      <CrossFilterBar
+        entries={crossFilterEntries}
+        onRemove={clearCrossFilter}
+        onClearAll={clearAllCrossFilters}
+      />
+
+      {/* Interactive Power BI-Style Category Breakdown Strip */}
+      {!loading && notes.length > 0 && (
+        <section
+          aria-label={t('notes.fieldCategory')}
+          className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+        >
+          {categoryBreakdown.map((item) => {
+            const isSelected = selectedCrossCategory === item.category;
+            const isDimmed = Boolean(selectedCrossCategory && !isSelected);
+            const barColor = CATEGORY_BAR_COLORS[item.category] || '#2563A6';
+            return (
+              <button
+                key={item.category}
+                type="button"
+                onClick={() => handleSelectCategory(item.category, 'categoryBar')}
+                aria-pressed={isSelected}
+                className={`cursor-pointer rounded-xl border p-3.5 text-start transition-all ${
+                  isSelected
+                    ? 'border-indigo-400 bg-indigo-50/70 ring-1 ring-indigo-300/80 dark:border-indigo-500/60 dark:bg-indigo-950/40 dark:ring-indigo-500/40'
+                    : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/30 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-500/40 dark:hover:bg-indigo-950/20'
+                } ${isDimmed ? 'opacity-35 hover:opacity-80' : ''}`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: barColor }}
+                    />
+                    {t(`notes.cat${item.category}`, undefined, item.category)}
+                  </span>
+                  <span
+                    className="tabular-nums font-bold text-slate-900 dark:text-slate-50"
+                    dir="ltr"
+                  >
+                    {item.count}
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, Math.max(0, item.pct))}%`,
+                      backgroundColor: barColor,
+                    }}
+                  />
+                </div>
+              </button>
+            );
+          })}
+        </section>
+      )}
 
       {/* Notes Grid */}
       {loading ? (
@@ -387,67 +542,99 @@ export default function Notes() {
         </section>
       ) : (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredNotes.map((note) => (
-            <article
-              key={note.id}
-              className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
-                    {t(`notes.cat${note.category || 'General'}`, undefined, note.category || 'General')}
-                  </span>
-
-                  <div className="flex items-center gap-1">
+          {filteredNotes.map((note) => {
+            const noteCat = note.category || 'General';
+            const noteDay = extractNoteDay(note);
+            const noteDateDisplay = new Date(
+              note.updated_at || note.created_at || Date.now()
+            ).toLocaleDateString();
+            const isCatActive = selectedCrossCategory === noteCat;
+            const isDayActive = Boolean(selectedCrossDay && selectedCrossDay === noteDay);
+            return (
+              <article
+                key={note.id}
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => handleTogglePin(note)}
-                      title={note.pinned ? t('notes.unpin') : t('notes.pin')}
-                      aria-label={note.pinned ? t('notes.unpin') : t('notes.pin')}
-                      className={`rounded-md p-1.5 transition-colors ${
-                        note.pinned
-                          ? 'text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-slate-800'
-                          : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800'
+                      onClick={() => handleSelectCategory(noteCat, 'notesList')}
+                      aria-pressed={isCatActive}
+                      className={`inline-flex cursor-pointer items-center rounded-full px-2 py-0.5 text-[11px] font-medium transition-all ${
+                        isCatActive
+                          ? 'bg-indigo-600 text-white ring-2 ring-indigo-300 dark:bg-indigo-500 dark:ring-indigo-400/50'
+                          : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20'
                       }`}
                     >
-                      {note.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                      {t(`notes.cat${noteCat}`, undefined, noteCat)}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(note)}
-                      title={t('notes.edit')}
-                      aria-label={t('notes.edit')}
-                      className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(note)}
-                      title={t('notes.delete')}
-                      aria-label={t('notes.delete')}
-                      className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePin(note)}
+                        title={note.pinned ? t('notes.unpin') : t('notes.pin')}
+                        aria-label={note.pinned ? t('notes.unpin') : t('notes.pin')}
+                        className={`rounded-md p-1.5 transition-colors ${
+                          note.pinned
+                            ? 'text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-slate-800'
+                            : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {note.pinned ? (
+                          <PinOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Pin className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(note)}
+                        title={t('notes.edit')}
+                        aria-label={t('notes.edit')}
+                        className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(note)}
+                        title={t('notes.delete')}
+                        aria-label={t('notes.delete')}
+                        className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
+
+                  <h3 className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-50">
+                    {note.title}
+                  </h3>
+                  {note.content && (
+                    <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {note.content}
+                    </p>
+                  )}
                 </div>
 
-                <h3 className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-50">
-                  {note.title}
-                </h3>
-                {note.content && (
-                  <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    {note.content}
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-4 border-t border-slate-100 pt-3 text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
-                {new Date(note.updated_at || note.created_at || Date.now()).toLocaleDateString()}
-              </div>
-            </article>
-          ))}
+                <div className="mt-4 border-t border-slate-100 pt-3 text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDay(noteDay, noteDateDisplay)}
+                    className={`cursor-pointer rounded px-1.5 py-0.5 transition-colors ${
+                      isDayActive
+                        ? 'bg-indigo-100 font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                        : 'hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {noteDateDisplay}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </section>
       )}
 

@@ -31,7 +31,12 @@ function formatBarLabel(val) {
   return `${sign}${Math.round(abs)}`;
 }
 
-export default function FinancialWaterfallChart({ data = [], loading = false }) {
+export default function FinancialWaterfallChart({
+  data = [],
+  loading = false,
+  selectedCategory = null,
+  onSelectCategory,
+}) {
   const { t, isRtl } = useLanguage();
   const { isDark } = useTheme();
 
@@ -113,7 +118,22 @@ export default function FinancialWaterfallChart({ data = [], loading = false }) 
       ) : (
         <div className="h-64 w-full" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 22, right: 12, bottom: 8, left: 4 }}>
+            <BarChart
+              data={chartData}
+              margin={{ top: 22, right: 12, bottom: 8, left: 4 }}
+              onClick={(state) => {
+                if (!onSelectCategory) return;
+                const label = state?.activeLabel;
+                if (label !== undefined && label !== null) {
+                  onSelectCategory(String(label));
+                  return;
+                }
+                const idx = Number(state?.activeTooltipIndex);
+                if (Number.isInteger(idx) && chartData[idx]) {
+                  onSelectCategory(chartData[idx].name);
+                }
+              }}
+            >
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridColor} />
               <XAxis
                 dataKey="name"
@@ -130,6 +150,9 @@ export default function FinancialWaterfallChart({ data = [], loading = false }) 
                 width={52}
               />
               <Tooltip
+                cursor={{
+                  fill: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(15, 23, 42, 0.04)',
+                }}
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const item = payload[0]?.payload;
@@ -152,10 +175,31 @@ export default function FinancialWaterfallChart({ data = [], loading = false }) 
                 }}
               />
               <Bar dataKey="base" stackId="waterfall" fill="transparent" isAnimationActive={false} />
-              <Bar dataKey="size" stackId="waterfall" radius={[4, 4, 0, 0]} maxBarSize={64}>
-                {chartData.map((entry) => (
-                  <Cell key={entry.name} fill={entry.color} />
-                ))}
+              <Bar
+                dataKey="size"
+                stackId="waterfall"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={64}
+                cursor={onSelectCategory ? 'pointer' : 'default'}
+                onClick={(barData, idx) => {
+                  if (!onSelectCategory) return;
+                  const entry = barData?.payload || chartData[idx];
+                  if (entry?.name) onSelectCategory(entry.name);
+                }}
+              >
+                {chartData.map((entry) => {
+                  const isDimmed =
+                    Boolean(selectedCategory) &&
+                    selectedCategory.toLowerCase() !== entry.name.toLowerCase();
+                  return (
+                    <Cell
+                      key={entry.name}
+                      fill={entry.color}
+                      fillOpacity={isDimmed ? 0.3 : 1}
+                      cursor={onSelectCategory ? 'pointer' : 'default'}
+                    />
+                  );
+                })}
                 <LabelList
                   dataKey="label"
                   position="top"

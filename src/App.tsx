@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { AuthProvider } from './context/AuthContext';
+import { CrossFilterProvider } from './context/CrossFilterContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { ThemeProvider } from './context/ThemeContext';
 import Dashboard from './pages/Dashboard';
@@ -16,6 +17,7 @@ export default function App() {
     <ThemeProvider>
       <LanguageProvider>
       <AuthProvider>
+      <CrossFilterProvider>
         <BrowserRouter>
           <Routes>
             {/* Restricted Access: Only Login route exists (no public Sign-Up) */}
@@ -48,6 +50,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>
+      </CrossFilterProvider>
       </AuthProvider>
       </LanguageProvider>
     </ThemeProvider>

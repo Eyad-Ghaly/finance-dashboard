@@ -3,7 +3,12 @@ import { useLanguage } from '../../context/LanguageContext';
 
 const COLORS = ['#1F5A93', '#2F7CC4', '#0d9488', '#d97706', '#e11d48'];
 
-export default function ExpenseBreakdownChart({ data = [], loading = false }) {
+export default function ExpenseBreakdownChart({
+  data = [],
+  loading = false,
+  selectedExpense = null,
+  onSelectExpense,
+}) {
   const { t, isRtl } = useLanguage();
 
   return (
@@ -37,10 +42,26 @@ export default function ExpenseBreakdownChart({ data = [], loading = false }) {
                 outerRadius={78}
                 paddingAngle={2}
                 strokeWidth={0}
+                cursor={onSelectExpense ? 'pointer' : 'default'}
+                onClick={(sliceData, idx) => {
+                  if (!onSelectExpense) return;
+                  const entry = sliceData?.payload || data[idx];
+                  if (entry?.name) onSelectExpense(entry.name);
+                }}
               >
-                {data.map((entry, idx) => (
-                  <Cell key={entry.name} fill={COLORS[idx % COLORS.length]} />
-                ))}
+                {data.map((entry, idx) => {
+                  const isDimmed =
+                    Boolean(selectedExpense) &&
+                    selectedExpense.toLowerCase() !== String(entry.name || '').toLowerCase();
+                  return (
+                    <Cell
+                      key={entry.name}
+                      fill={COLORS[idx % COLORS.length]}
+                      fillOpacity={isDimmed ? 0.3 : 1}
+                      cursor={onSelectExpense ? 'pointer' : 'default'}
+                    />
+                  );
+                })}
               </Pie>
               <Tooltip
                 content={({ active, payload }) => {

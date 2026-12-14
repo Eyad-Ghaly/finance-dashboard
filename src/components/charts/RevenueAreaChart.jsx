@@ -3,6 +3,7 @@ import {
   AreaChart,
   CartesianGrid,
   Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -55,11 +56,73 @@ function CustomTooltip({ active, payload, label, t }) {
   );
 }
 
-export default function RevenueAreaChart({ data = [], loading = false }) {
+export default function RevenueAreaChart({
+  data = [],
+  loading = false,
+  selectedMonth = null,
+  onSelectMonth,
+}) {
   const { isDark } = useTheme();
   const { t, isRtl } = useLanguage();
   const gridColor = isDark ? '#1e293b' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
+  const selectedNorm = selectedMonth
+    ? String(selectedMonth).trim().toLowerCase()
+    : null;
+
+  const handleSelect = (item) => {
+    if (!onSelectMonth || !item?.month) return;
+    onSelectMonth(item.month, t(`month.${item.month}`, undefined, item.month));
+  };
+
+  const handleChartClick = (state) => {
+    if (!onSelectMonth || !state) return;
+    if (state.activeLabel !== undefined && state.activeLabel !== null) {
+      const target = String(state.activeLabel).trim().toLowerCase();
+      const matched = data.find(
+        (d) => String(d.month || '').trim().toLowerCase() === target
+      );
+      if (matched) {
+        handleSelect(matched);
+        return;
+      }
+    }
+    const idx = Number(state.activeTooltipIndex);
+    if (Number.isInteger(idx) && idx >= 0 && idx < data.length) {
+      handleSelect(data[idx]);
+    }
+  };
+
+  const selectedEntry = selectedNorm
+    ? data.find((d) => String(d.month || '').trim().toLowerCase() === selectedNorm) || null
+    : null;
+
+  const renderDot = (strokeColor) => (dotProps) => {
+    const { cx, cy, payload, index } = dotProps;
+    if (cx === undefined || cy === undefined) return null;
+    const isSelected = Boolean(
+      selectedNorm &&
+        String(payload?.month || '').trim().toLowerCase() === selectedNorm
+    );
+    if (!selectedNorm && !isSelected) return null;
+    return (
+      <circle
+        key={`dot-${strokeColor}-${index}`}
+        cx={cx}
+        cy={cy}
+        r={isSelected ? 5.5 : 3}
+        fill={strokeColor}
+        fillOpacity={isSelected ? 1 : 0.3}
+        stroke={isSelected ? '#ffffff' : strokeColor}
+        strokeWidth={isSelected ? 2 : 1}
+        style={{ cursor: onSelectMonth ? 'pointer' : 'default' }}
+        onClick={(e) => {
+          e.stopPropagation();
+          handleSelect(payload);
+        }}
+      />
+    );
+  };
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -79,11 +142,12 @@ export default function RevenueAreaChart({ data = [], loading = false }) {
           {t('chart.noData')}
         </div>
       ) : (
-        <div className="h-72 w-full">
+        <div className={`h-72 w-full ${onSelectMonth ? 'cursor-pointer' : ''}`}>
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart
               data={data}
               margin={{ top: 8, right: 12, left: 12, bottom: 0 }}
+              onClick={handleChartClick}
             >
               <defs>
                 <linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1">
@@ -126,6 +190,14 @@ export default function RevenueAreaChart({ data = [], loading = false }) {
                 iconSize={8}
                 wrapperStyle={{ fontSize: '12px', paddingBottom: '12px' }}
               />
+              {selectedEntry && (
+                <ReferenceLine
+                  x={selectedEntry.month}
+                  stroke="#2F7CC4"
+                  strokeDasharray="3 3"
+                  strokeOpacity={0.65}
+                />
+              )}
               <Area
                 type="monotone"
                 dataKey="revenue"
@@ -134,6 +206,8 @@ export default function RevenueAreaChart({ data = [], loading = false }) {
                 strokeWidth={2}
                 fillOpacity={1}
                 fill="url(#revenueFill)"
+                dot={renderDot('#2F7CC4')}
+                activeDot={{ r: 5.5, cursor: onSelectMonth ? 'pointer' : 'default' }}
               />
               <Area
                 type="monotone"
@@ -143,6 +217,8 @@ export default function RevenueAreaChart({ data = [], loading = false }) {
                 strokeWidth={2}
                 fillOpacity={1}
                 fill="url(#expensesFill)"
+                dot={renderDot('#8CA3B8')}
+                activeDot={{ r: 5.5, cursor: onSelectMonth ? 'pointer' : 'default' }}
               />
             </AreaChart>
           </ResponsiveContainer>

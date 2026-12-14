@@ -45,20 +45,34 @@ function CustomTooltip({ active, payload, total, t }) {
   );
 }
 
-export default function DistributionPieChart({ data = [], loading = false }) {
+export default function DistributionPieChart({
+  data = [],
+  loading = false,
+  selectedChannel = null,
+  onSelectChannel,
+}) {
   const { t } = useLanguage();
+  const selectedNorm = selectedChannel
+    ? String(selectedChannel).trim().toLowerCase()
+    : null;
 
   // Translate channel names for the legend + tooltip without mutating source data.
   const displayData = useMemo(
     () =>
       data.map((d) => ({
         ...d,
+        rawName: d.name,
         name: t(`channel.${d.name}`, undefined, d.name),
       })),
     [data, t]
   );
 
   const total = displayData.reduce((sum, d) => sum + d.value, 0);
+
+  const handleSelect = (entry) => {
+    if (!onSelectChannel || !entry?.rawName) return;
+    onSelectChannel(entry.rawName, entry.name);
+  };
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -91,10 +105,28 @@ export default function DistributionPieChart({ data = [], loading = false }) {
                 outerRadius={86}
                 paddingAngle={3}
                 strokeWidth={0}
+                onClick={(sliceData, idx) =>
+                  handleSelect(sliceData?.payload || displayData[idx])
+                }
+                className={onSelectChannel ? 'cursor-pointer' : undefined}
               >
-                {displayData.map((entry, idx) => (
-                  <Cell key={entry.name} fill={COLORS[idx % COLORS.length]} />
-                ))}
+                {displayData.map((entry, idx) => {
+                  const isSelected = Boolean(
+                    selectedNorm &&
+                      String(entry.rawName || '').trim().toLowerCase() === selectedNorm
+                  );
+                  const isDimmed = Boolean(selectedNorm && !isSelected);
+                  return (
+                    <Cell
+                      key={entry.rawName || entry.name}
+                      fill={COLORS[idx % COLORS.length]}
+                      fillOpacity={isDimmed ? 0.3 : 1}
+                      stroke={isSelected ? '#ffffff' : 'none'}
+                      strokeWidth={isSelected ? 2 : 0}
+                      cursor={onSelectChannel ? 'pointer' : 'default'}
+                    />
+                  );
+                })}
               </Pie>
               <Tooltip content={<CustomTooltip total={total} t={t} />} />
               <Legend

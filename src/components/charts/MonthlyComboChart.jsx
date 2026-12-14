@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   Bar,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Legend,
   Line,
@@ -56,7 +57,14 @@ function HierarchicalMonthTick({ x, y, payload, dataMap, tickColor, yearColor })
   );
 }
 
-export default function MonthlyComboChart({ data = [], loading = false, error = null }) {
+export default function MonthlyComboChart({
+  data = [],
+  loading = false,
+  error = null,
+  selectedMonthKey = null,
+  highlightedSeries = null,
+  onSelectMonth,
+}) {
   const { t, isRtl } = useLanguage();
   const { isDark } = useTheme();
 
@@ -129,6 +137,18 @@ export default function MonthlyComboChart({ data = [], loading = false, error = 
                 data={enrichedData}
                 stackOffset="sign"
                 margin={{ top: 14, right: 16, bottom: 32, left: 4 }}
+                onClick={(state) => {
+                  if (!onSelectMonth) return;
+                  const byLabel =
+                    state?.activeLabel !== undefined
+                      ? dataMap.get(String(state.activeLabel))
+                      : null;
+                  const idx = Number(state?.activeTooltipIndex);
+                  const byIdx =
+                    Number.isInteger(idx) && idx >= 0 ? enrichedData[idx] : null;
+                  const clicked = byLabel || byIdx;
+                  if (clicked?.monthKey) onSelectMonth(clicked);
+                }}
               >
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridColor} />
                 <XAxis
@@ -162,6 +182,9 @@ export default function MonthlyComboChart({ data = [], loading = false, error = 
                   />
                 ))}
                 <Tooltip
+                  cursor={{
+                    fill: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(15, 23, 42, 0.04)',
+                  }}
                   content={({ active, payload }) => {
                     if (!active || !payload?.length) return null;
                     const item = payload[0]?.payload;
@@ -226,7 +249,28 @@ export default function MonthlyComboChart({ data = [], loading = false, error = 
                   fill="#2563eb"
                   radius={[3, 3, 0, 0]}
                   maxBarSize={26}
-                />
+                  cursor={onSelectMonth ? 'pointer' : 'default'}
+                  onClick={(barData, idx) => {
+                    if (!onSelectMonth) return;
+                    const clicked = barData?.payload || enrichedData[idx];
+                    if (clicked?.monthKey) onSelectMonth(clicked);
+                  }}
+                >
+                  {enrichedData.map((entry) => {
+                    const monthDimmed =
+                      Boolean(selectedMonthKey) && entry.monthKey !== selectedMonthKey;
+                    const seriesDimmed =
+                      Boolean(highlightedSeries) && highlightedSeries !== 'revenue';
+                    return (
+                      <Cell
+                        key={`rev-${entry.monthKey}`}
+                        fill="#2563eb"
+                        fillOpacity={monthDimmed || seriesDimmed ? 0.3 : 1}
+                        cursor={onSelectMonth ? 'pointer' : 'default'}
+                      />
+                    );
+                  })}
+                </Bar>
                 <Bar
                   dataKey="exp1"
                   name="exp1"
@@ -234,14 +278,62 @@ export default function MonthlyComboChart({ data = [], loading = false, error = 
                   fill="#991b1b"
                   radius={[3, 3, 0, 0]}
                   maxBarSize={26}
-                />
+                  cursor={onSelectMonth ? 'pointer' : 'default'}
+                  onClick={(barData, idx) => {
+                    if (!onSelectMonth) return;
+                    const clicked = barData?.payload || enrichedData[idx];
+                    if (clicked?.monthKey) onSelectMonth(clicked);
+                  }}
+                >
+                  {enrichedData.map((entry) => {
+                    const monthDimmed =
+                      Boolean(selectedMonthKey) && entry.monthKey !== selectedMonthKey;
+                    const seriesDimmed =
+                      Boolean(highlightedSeries) && highlightedSeries !== 'expense';
+                    return (
+                      <Cell
+                        key={`exp-${entry.monthKey}`}
+                        fill="#991b1b"
+                        fillOpacity={monthDimmed || seriesDimmed ? 0.3 : 1}
+                        cursor={onSelectMonth ? 'pointer' : 'default'}
+                      />
+                    );
+                  })}
+                </Bar>
                 <Line
                   type="monotone"
                   dataKey="net"
                   name="net"
                   stroke="#F5E6C8"
+                  strokeOpacity={
+                    highlightedSeries && highlightedSeries !== 'net' ? 0.3 : 1
+                  }
                   strokeWidth={2.5}
-                  dot={{ r: 2.5, fill: '#F5E6C8', strokeWidth: 0 }}
+                  dot={(dotProps) => {
+                    const { cx, cy, payload } = dotProps;
+                    if (cx == null || cy == null) return null;
+                    const isActive =
+                      selectedMonthKey && payload?.monthKey === selectedMonthKey;
+                    return (
+                      <circle
+                        key={`dot-${payload?.monthKey}`}
+                        cx={cx}
+                        cy={cy}
+                        r={isActive ? 5.5 : 2.5}
+                        fill="#F5E6C8"
+                        fillOpacity={
+                          selectedMonthKey && !isActive
+                            ? 0.3
+                            : highlightedSeries && highlightedSeries !== 'net'
+                              ? 0.3
+                              : 1
+                        }
+                        stroke={isActive ? '#2563eb' : 'none'}
+                        strokeWidth={isActive ? 2 : 0}
+                        style={{ cursor: onSelectMonth ? 'pointer' : 'default' }}
+                      />
+                    );
+                  }}
                   activeDot={{ r: 5 }}
                 />
               </ComposedChart>

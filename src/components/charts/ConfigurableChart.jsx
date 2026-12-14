@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line,
-  LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import AdminOnly from '../auth/AdminOnly';
+import { useCrossFilter } from '../../context/CrossFilterContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { CHART_FIELDS } from '../../hooks/useChartConfigurations';
@@ -17,9 +18,19 @@ const PALETTE = {
   rose: ['#e11d48', '#fb7185', '#fda4af', '#fecdd3'],
 };
 
-export default function ConfigurableChart({ chart, metrics, refreshTick = 0, onEdit, onDelete }) {
+export default function ConfigurableChart({
+  chart,
+  metrics,
+  refreshTick = 0,
+  onEdit,
+  onDelete,
+  selectedValue = null,
+  onSelectValue,
+  crossFilterScope = null,
+}) {
   const { t, isRtl } = useLanguage();
   const { isDark } = useTheme();
+  const scopedCrossFilter = useCrossFilter(crossFilterScope || '__configurable_noop__');
   const colors = PALETTE[chart.color] || PALETTE.indigo;
   const isBuiltinMetrics = chart.source_table === 'dashboard_metrics';
 
@@ -131,9 +142,89 @@ export default function ConfigurableChart({ chart, metrics, refreshTick = 0, onE
     return results;
   }, [isBuiltinMetrics, metrics, remoteRows, chart]);
 
+  const activeSelection = useMemo(() => {
+    if (selectedValue !== null && selectedValue !== undefined) return selectedValue;
+    if (crossFilterScope) return scopedCrossFilter.getValue(chart.x_field);
+    return null;
+  }, [selectedValue, crossFilterScope, scopedCrossFilter, chart.x_field]);
+
+  const activeNorm =
+    activeSelection !== null && activeSelection !== undefined
+      ? String(activeSelection).trim().toLowerCase()
+      : null;
+
+  const isInteractive = Boolean(onSelectValue || crossFilterScope);
+
+  const handleSelectItem = (item) => {
+    if (!isInteractive || !item || item.name === null || item.name === undefined) return;
+    const displayLabel = label(item.name);
+    if (onSelectValue) {
+      onSelectValue(item.name, displayLabel, chart.x_field);
+      return;
+    }
+    if (crossFilterScope) {
+      scopedCrossFilter.toggle(chart.x_field, item.name, {
+        label: displayLabel,
+        dimensionLabel: xAxisLabel,
+        source: `configurable:${chart.id || chart.x_field}`,
+      });
+    }
+  };
+
+  const handleChartClick = (state) => {
+    if (!isInteractive || !state) return;
+    if (state.activeLabel !== undefined && state.activeLabel !== null) {
+      const target = String(state.activeLabel).trim().toLowerCase();
+      const matched = data.find(
+        (d) => String(d.name ?? '').trim().toLowerCase() === target
+      );
+      if (matched) {
+        handleSelectItem(matched);
+        return;
+      }
+    }
+    const idx = Number(state.activeTooltipIndex);
+    if (Number.isInteger(idx) && idx >= 0 && idx < data.length) {
+      handleSelectItem(data[idx]);
+    }
+  };
+
+  const selectedEntry = useMemo(() => {
+    if (!activeNorm) return null;
+    return (
+      data.find((d) => String(d.name ?? '').trim().toLowerCase() === activeNorm) || null
+    );
+  }, [data, activeNorm]);
+
+  const renderInteractiveDot = (dotProps) => {
+    const { cx, cy, payload, index } = dotProps;
+    if (cx === undefined || cy === undefined) return null;
+    const isSelected = Boolean(
+      activeNorm && String(payload?.name ?? '').trim().toLowerCase() === activeNorm
+    );
+    const isDimmed = Boolean(activeNorm && !isSelected);
+    return (
+      <circle
+        key={`dot-${index}`}
+        cx={cx}
+        cy={cy}
+        r={isSelected ? 6 : 3.5}
+        fill={colors[0]}
+        fillOpacity={isDimmed ? 0.3 : 1}
+        stroke={isSelected ? '#ffffff' : colors[0]}
+        strokeWidth={isSelected ? 2 : 1}
+        style={{ cursor: isInteractive ? 'pointer' : 'default' }}
+        onClick={(e) => {
+          e.stopPropagation();
+          handleSelectItem(payload);
+        }}
+      />
+    );
+  };
+
   const gridColor = isDark ? '#334155' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
-  const tooltip = <Tooltip content={({ active, payload, label: tooltipLabel }) => active && payload?.length ? <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
+  const tooltip = <Tooltip cursor={{ fill: isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(15, 23, 42, 0.04)', stroke: gridColor }} content={({ active, payload, label: tooltipLabel }) => active && payload?.length ? <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
     <p className="font-semibold text-slate-900 dark:text-white">{label(tooltipLabel ?? payload[0]?.payload?.name)}</p>
     <p className="mt-1 text-slate-600 dark:text-slate-300" dir="auto">{measureLabel}: {Number(payload[0].value).toLocaleString()}</p>
   </div> : null} />;
@@ -157,12 +248,104 @@ export default function ConfigurableChart({ chart, metrics, refreshTick = 0, onE
     {tableLoading ? <div className="flex h-64 items-center justify-center text-sm text-slate-500">{t('common.loading')}</div>
       : tableError ? <div className="flex h-64 items-center justify-center text-center text-sm text-rose-600 dark:text-rose-400">{tableError}</div>
       : data.length === 0 ? <div className="flex h-64 items-center justify-center text-sm text-slate-500">{t('builder.noData')}</div>
-      : <div className="h-64 w-full" dir="ltr">
+      : <div className={`h-64 w-full ${isInteractive ? 'cursor-pointer' : ''}`} dir="ltr">
       <ResponsiveContainer width="100%" height="100%">
-        {chart.chart_type === 'pie' ? <PieChart><Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="45%" innerRadius={48} outerRadius={80} strokeWidth={0} paddingAngle={2}>{data.map((item, index) => <Cell key={item.name} fill={colors[index % colors.length]} />)}</Pie>{tooltip}<Legend verticalAlign="bottom" iconType="circle" formatter={(value) => label(value)} wrapperStyle={{ fontSize: 12 }} /></PieChart>
-          : chart.chart_type === 'area' ? <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>{cartesian}<Area dataKey="value" name={measureLabel} stroke={colors[0]} fill={colors[0]} fillOpacity={0.14} strokeWidth={2} /></AreaChart>
-          : chart.chart_type === 'line' ? <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>{cartesian}<Line dataKey="value" name={measureLabel} stroke={colors[0]} strokeWidth={2.5} dot={{ r: 3 }} /></LineChart>
-          : <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>{cartesian}<Bar dataKey="value" name={measureLabel} fill={colors[0]} radius={[5, 5, 0, 0]} maxBarSize={48} /></BarChart>}
+        {chart.chart_type === 'pie' ? (
+          <PieChart>
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="name"
+              cx="50%"
+              cy="45%"
+              innerRadius={48}
+              outerRadius={80}
+              strokeWidth={0}
+              paddingAngle={2}
+              onClick={(sliceData, idx) => handleSelectItem(sliceData?.payload || data[idx])}
+              className={isInteractive ? 'cursor-pointer' : undefined}
+            >
+              {data.map((item, index) => {
+                const isSelected = Boolean(
+                  activeNorm && String(item.name ?? '').trim().toLowerCase() === activeNorm
+                );
+                const isDimmed = Boolean(activeNorm && !isSelected);
+                return (
+                  <Cell
+                    key={item.name}
+                    fill={colors[index % colors.length]}
+                    fillOpacity={isDimmed ? 0.3 : 1}
+                    stroke={isSelected ? '#ffffff' : 'none'}
+                    strokeWidth={isSelected ? 2 : 0}
+                    cursor={isInteractive ? 'pointer' : 'default'}
+                  />
+                );
+              })}
+            </Pie>
+            {tooltip}
+            <Legend verticalAlign="bottom" iconType="circle" formatter={(value) => label(value)} wrapperStyle={{ fontSize: 12 }} />
+          </PieChart>
+        ) : chart.chart_type === 'area' ? (
+          <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} onClick={handleChartClick}>
+            {cartesian}
+            {selectedEntry && (
+              <ReferenceLine x={selectedEntry.name} stroke={colors[0]} strokeDasharray="3 3" strokeOpacity={0.6} />
+            )}
+            <Area
+              dataKey="value"
+              name={measureLabel}
+              stroke={colors[0]}
+              fill={colors[0]}
+              fillOpacity={0.14}
+              strokeWidth={2}
+              dot={renderInteractiveDot}
+              activeDot={{ r: 6, cursor: isInteractive ? 'pointer' : 'default' }}
+            />
+          </AreaChart>
+        ) : chart.chart_type === 'line' ? (
+          <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} onClick={handleChartClick}>
+            {cartesian}
+            {selectedEntry && (
+              <ReferenceLine x={selectedEntry.name} stroke={colors[0]} strokeDasharray="3 3" strokeOpacity={0.6} />
+            )}
+            <Line
+              dataKey="value"
+              name={measureLabel}
+              stroke={colors[0]}
+              strokeWidth={2.5}
+              dot={renderInteractiveDot}
+              activeDot={{ r: 6, cursor: isInteractive ? 'pointer' : 'default' }}
+            />
+          </LineChart>
+        ) : (
+          <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} onClick={handleChartClick}>
+            {cartesian}
+            <Bar
+              dataKey="value"
+              name={measureLabel}
+              fill={colors[0]}
+              radius={[5, 5, 0, 0]}
+              maxBarSize={48}
+              cursor={isInteractive ? 'pointer' : 'default'}
+              onClick={(barData, idx) => handleSelectItem(barData?.payload || data[idx])}
+            >
+              {data.map((item) => {
+                const isSelected = Boolean(
+                  activeNorm && String(item.name ?? '').trim().toLowerCase() === activeNorm
+                );
+                const isDimmed = Boolean(activeNorm && !isSelected);
+                return (
+                  <Cell
+                    key={item.name}
+                    fill={colors[0]}
+                    fillOpacity={isDimmed ? 0.3 : 1}
+                    cursor={isInteractive ? 'pointer' : 'default'}
+                  />
+                );
+              })}
+            </Bar>
+          </BarChart>
+        )}
       </ResponsiveContainer>
     </div>}
   </article>;

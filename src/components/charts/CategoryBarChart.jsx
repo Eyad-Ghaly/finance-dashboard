@@ -2,6 +2,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Legend,
   ResponsiveContainer,
   Tooltip,
@@ -57,11 +58,45 @@ function CustomTooltip({ active, payload, label, t }) {
   );
 }
 
-export default function CategoryBarChart({ data = [], loading = false }) {
+export default function CategoryBarChart({
+  data = [],
+  loading = false,
+  selectedCategory = null,
+  onSelectCategory,
+}) {
   const { isDark } = useTheme();
   const { t, isRtl } = useLanguage();
   const gridColor = isDark ? '#1e293b' : '#e2e8f0';
   const tickColor = isDark ? '#94a3b8' : '#64748b';
+  const selectedNorm = selectedCategory
+    ? String(selectedCategory).trim().toLowerCase()
+    : null;
+
+  const handleSelect = (item) => {
+    if (!onSelectCategory || !item?.category) return;
+    onSelectCategory(
+      item.category,
+      t(`category.${item.category}`, undefined, item.category)
+    );
+  };
+
+  const handleChartClick = (state) => {
+    if (!onSelectCategory || !state) return;
+    if (state.activeLabel !== undefined && state.activeLabel !== null) {
+      const target = String(state.activeLabel).trim().toLowerCase();
+      const matched = data.find(
+        (d) => String(d.category || '').trim().toLowerCase() === target
+      );
+      if (matched) {
+        handleSelect(matched);
+        return;
+      }
+    }
+    const idx = Number(state.activeTooltipIndex);
+    if (Number.isInteger(idx) && idx >= 0 && idx < data.length) {
+      handleSelect(data[idx]);
+    }
+  };
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -81,11 +116,12 @@ export default function CategoryBarChart({ data = [], loading = false }) {
           {t('chart.noCategoryData')}
         </div>
       ) : (
-        <div className="h-72 w-full">
+        <div className={`h-72 w-full ${onSelectCategory ? 'cursor-pointer' : ''}`}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={data}
               margin={{ top: 8, right: 12, left: 12, bottom: 0 }}
+              onClick={handleChartClick}
             >
               <CartesianGrid
                 strokeDasharray="3 3"
@@ -126,7 +162,25 @@ export default function CategoryBarChart({ data = [], loading = false }) {
                 fill="#2563A6"
                 radius={[6, 6, 0, 0]}
                 maxBarSize={44}
-              />
+                cursor={onSelectCategory ? 'pointer' : 'default'}
+                onClick={(barData, idx) => handleSelect(barData?.payload || data[idx])}
+              >
+                {data.map((entry) => {
+                  const isSelected = Boolean(
+                    selectedNorm &&
+                      String(entry.category || '').trim().toLowerCase() === selectedNorm
+                  );
+                  const isDimmed = Boolean(selectedNorm && !isSelected);
+                  return (
+                    <Cell
+                      key={entry.category}
+                      fill="#2563A6"
+                      fillOpacity={isDimmed ? 0.3 : 1}
+                      cursor={onSelectCategory ? 'pointer' : 'default'}
+                    />
+                  );
+                })}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>

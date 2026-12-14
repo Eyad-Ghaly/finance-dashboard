@@ -8,6 +8,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import MetricFormModal from '../components/dashboard/MetricFormModal';
+import CrossFilterBar from '../components/ui/CrossFilterBar';
+import { useCrossFilter } from '../context/CrossFilterContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
   METRIC_CATEGORIES,
@@ -29,6 +31,22 @@ export default function ManageData() {
   const [feedback, setFeedback] = useState(null);
 
   const { t } = useLanguage();
+  const {
+    activeEntries: crossFilterEntries,
+    hasActiveFilters: hasCrossFilters,
+    getEntry: getCrossEntry,
+    toggle: toggleCrossFilter,
+    clear: clearCrossFilter,
+    clearAll: clearAllCrossFilters,
+  } = useCrossFilter('manage');
+
+  const monthEntry = getCrossEntry('month');
+  const categoryEntry = getCrossEntry('category');
+  const channelEntry = getCrossEntry('channel');
+
+  const selectedCrossMonth = monthEntry?.value ?? null;
+  const selectedCrossCategory = categoryEntry?.value ?? null;
+  const selectedCrossChannel = channelEntry?.value ?? null;
 
   const {
     rawMetrics,
@@ -41,12 +59,14 @@ export default function ManageData() {
     deleteMetric,
   } = useDashboardData();
 
-  const filteredRows = useMemo(() => {
+  // Base rows matching top-level search + categoryFilter + cross-filters EXCEPT category
+  // so the Category Breakdown summary bar preserves all categories with Power BI dimming.
+  const baseForCategorySummary = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rawMetrics.filter((row) => {
-      const matchesCategory =
-        categoryFilter === 'All' || row.category === categoryFilter;
-      if (!matchesCategory) return false;
+      if (categoryFilter !== 'All' && row.category !== categoryFilter) return false;
+      if (selectedCrossMonth && row.month !== selectedCrossMonth) return false;
+      if (selectedCrossChannel && row.channel !== selectedCrossChannel) return false;
       if (!q) return true;
       return (
         row.month.toLowerCase().includes(q) ||
@@ -55,7 +75,63 @@ export default function ManageData() {
         (row.notes || '').toLowerCase().includes(q)
       );
     });
-  }, [rawMetrics, search, categoryFilter]);
+  }, [rawMetrics, search, categoryFilter, selectedCrossMonth, selectedCrossChannel]);
+
+  const categorySummary = useMemo(() => {
+    const map = new Map(METRIC_CATEGORIES.map((c) => [c, { category: c, revenue: 0, count: 0 }]));
+    let totalRev = 0;
+    for (const row of baseForCategorySummary) {
+      const entry = map.get(row.category) || { category: row.category, revenue: 0, count: 0 };
+      entry.revenue += Number(row.revenue) || 0;
+      entry.count += 1;
+      map.set(row.category, entry);
+      totalRev += Number(row.revenue) || 0;
+    }
+    return Array.from(map.values()).map((item) => ({
+      ...item,
+      pct: totalRev > 0 ? (item.revenue / totalRev) * 100 : 0,
+    }));
+  }, [baseForCategorySummary]);
+
+  const filteredRows = useMemo(() => {
+    if (!selectedCrossCategory) return baseForCategorySummary;
+    return baseForCategorySummary.filter(
+      (row) => row.category === selectedCrossCategory
+    );
+  }, [baseForCategorySummary, selectedCrossCategory]);
+
+  const handleToggleMonth = (monthVal) => {
+    toggleCrossFilter('month', monthVal, {
+      label: t(`month.${monthVal}`, undefined, monthVal),
+      dimensionLabel: t('crossFilter.dimMonth'),
+      source: 'table',
+    });
+  };
+
+  const handleToggleCategory = (catVal, source = 'table') => {
+    toggleCrossFilter('category', catVal, {
+      label: t(`category.${catVal}`, undefined, catVal),
+      dimensionLabel: t('crossFilter.dimCategory'),
+      source,
+    });
+  };
+
+  const handleToggleChannel = (chanVal) => {
+    toggleCrossFilter('channel', chanVal, {
+      label: t(`channel.${chanVal}`, undefined, chanVal),
+      dimensionLabel: t('crossFilter.dimChannel'),
+      source: 'table',
+    });
+  };
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setCategoryFilter('All');
+    clearAllCrossFilters();
+  };
+
+  const hasAnyFilter =
+    search.trim() !== '' || categoryFilter !== 'All' || hasCrossFilters;
 
   const handleOpenCreate = () => {
     setEditingRow(null);
@@ -162,6 +238,11 @@ export default function ManageData() {
               <ShieldCheck className="h-3 w-3" />
               {t('manage.adminOnly')}
             </span>
+            {hasCrossFilters && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                {t('crossFilter.filteredBadge')}
+              </span>
+            )}
           </div>
           <p className="mt-1 max-w-2xl text-xs text-slate-500 dark:text-slate-400">
             {t('manage.subtitle')}
@@ -244,6 +325,16 @@ export default function ManageData() {
             ))}
           </select>
 
+          {hasAnyFilter && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              {t('builder.clearFilters')}
+            </button>
+          )}
+
           <span className="text-xs text-slate-500 dark:text-slate-400">
             {t('manage.rowCount', {
               shown: filteredRows.length,
@@ -252,6 +343,63 @@ export default function ManageData() {
           </span>
         </div>
       </div>
+
+      {/* Active Cross-Filter Chips */}
+      <CrossFilterBar
+        entries={crossFilterEntries}
+        onRemove={clearCrossFilter}
+        onClearAll={clearAllCrossFilters}
+      />
+
+      {/* Interactive Power BI-Style Category Summary Strip */}
+      {!loading && rawMetrics.length > 0 && (
+        <section
+          aria-label={t('table.category')}
+          className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+        >
+          {categorySummary.map((item) => {
+            const isSelected = selectedCrossCategory === item.category;
+            const isDimmed = Boolean(selectedCrossCategory && !isSelected);
+            return (
+              <button
+                key={item.category}
+                type="button"
+                onClick={() => handleToggleCategory(item.category, 'summaryBar')}
+                aria-pressed={isSelected}
+                className={`cursor-pointer rounded-xl border p-3.5 text-start transition-all ${
+                  isSelected
+                    ? 'border-indigo-400 bg-indigo-50/70 ring-1 ring-indigo-300/80 dark:border-indigo-500/60 dark:bg-indigo-950/40 dark:ring-indigo-500/40'
+                    : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/30 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-500/40 dark:hover:bg-indigo-950/20'
+                } ${isDimmed ? 'opacity-35 hover:opacity-80' : ''}`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    {t(`category.${item.category}`, undefined, item.category)}
+                  </span>
+                  <span
+                    className="tabular-nums text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                    dir="ltr"
+                  >
+                    {item.pct.toFixed(0)}%
+                  </span>
+                </div>
+                <p
+                  className="mt-1 tabular-nums text-sm font-bold text-slate-900 dark:text-slate-50"
+                  dir="ltr"
+                >
+                  {formatCurrency(item.revenue)}
+                </p>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-indigo-600 transition-all duration-300 dark:bg-indigo-500"
+                    style={{ width: `${Math.min(100, Math.max(0, item.pct))}%` }}
+                  />
+                </div>
+              </button>
+            );
+          })}
+        </section>
+      )}
 
       {/* CRUD Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -299,15 +447,43 @@ export default function ManageData() {
                     className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/30"
                   >
                     <td className="px-5 py-3.5 font-medium text-slate-900 dark:text-slate-100">
-                      {t(`month.${row.month}`)}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMonth(row.month)}
+                        className={`cursor-pointer rounded px-1.5 py-0.5 transition-colors ${
+                          selectedCrossMonth === row.month
+                            ? 'bg-indigo-100 font-semibold text-indigo-800 dark:bg-indigo-500/25 dark:text-indigo-200'
+                            : 'hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300'
+                        }`}
+                      >
+                        {t(`month.${row.month}`)}
+                      </button>
                     </td>
                     <td className="px-4 py-3.5">
-                      <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCategory(row.category, 'table')}
+                        className={`inline-flex cursor-pointer rounded-md border px-2 py-0.5 text-xs font-medium transition-all ${
+                          selectedCrossCategory === row.category
+                            ? 'border-indigo-500 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/40'
+                        }`}
+                      >
                         {t(`category.${row.category}`)}
-                      </span>
+                      </button>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-400">
-                      {t(`channel.${row.channel}`)}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleChannel(row.channel)}
+                        className={`cursor-pointer rounded px-1.5 py-0.5 transition-colors ${
+                          selectedCrossChannel === row.channel
+                            ? 'bg-indigo-100 font-semibold text-indigo-800 dark:bg-indigo-500/25 dark:text-indigo-200'
+                            : 'hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300'
+                        }`}
+                      >
+                        {t(`channel.${row.channel}`)}
+                      </button>
                     </td>
                     <td
                       className={`tabular-nums px-4 py-3.5 font-medium text-slate-900 dark:text-slate-100 ${numEnd}`}
